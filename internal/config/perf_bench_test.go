@@ -34,21 +34,6 @@ func buildLargeConfigJSON(b *testing.B) []byte {
 					"top_p":       0.95,
 					"seed":        42,
 				},
-				"cost": map[string]any{
-					"input":      0.2,
-					"output":     0.8,
-					"cacheRead":  0.05,
-					"cacheWrite": 0.2,
-					"tiers": []any{
-						map[string]any{
-							"inputTokensAbove": 100000,
-							"input":            0.4,
-							"output":           1.6,
-							"cacheRead":        0.1,
-							"cacheWrite":       0.4,
-						},
-					},
-				},
 			})
 		}
 		providers[fmt.Sprintf("provider_%d", p)] = map[string]any{

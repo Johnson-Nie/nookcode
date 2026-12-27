@@ -239,10 +239,6 @@ func validateOperation(op artifactOperation) error {
 			if m.From != op.OldID+"-audit.jsonl" {
 				return fmt.Errorf("invalid audit owner")
 			}
-		case "notice":
-			if m.From != op.OldID+"-cost-cap-notice" {
-				return fmt.Errorf("invalid notice owner")
-			}
 		case "archive":
 			if !archives[strings.ToLower(m.From)] && !(strings.HasSuffix(m.From, ".jsonl") && (strings.HasPrefix(m.From, op.OldID+"-pre-compact-") || strings.HasPrefix(m.From, op.OldID+"-pre-rollback-"))) {
 				return fmt.Errorf("invalid archive owner")

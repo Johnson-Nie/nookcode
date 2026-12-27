@@ -2,7 +2,6 @@ package config
 
 import (
 	"fmt"
-	"math"
 	"net/url"
 	"strings"
 
@@ -256,48 +255,6 @@ func validateModel(provider string, m Model) error {
 	for _, in := range m.Input {
 		if in != "text" && in != "image" {
 			return fmt.Errorf("%sinput %q: use text or image", prefix, in)
-		}
-	}
-	if m.Cost != nil {
-		return validateCost(provider, m.ID, m.Cost)
-	}
-	return nil
-}
-
-type rateField struct {
-	name string
-	v    *float64
-}
-
-func validateRates(provider, model, prefix, missingSuffix string, fields []rateField) error {
-	for _, field := range fields {
-		if field.v == nil {
-			return fmt.Errorf("provider %q model %q: %s.%s is required%s", provider, model, prefix, field.name, missingSuffix)
-		}
-		if math.IsNaN(*field.v) || math.IsInf(*field.v, 0) || *field.v < 0 {
-			return fmt.Errorf("provider %q model %q: %s.%s must be a finite number >= 0", provider, model, prefix, field.name)
-		}
-	}
-	return nil
-}
-
-func validateCost(provider, model string, c *ModelCost) error {
-	if err := validateRates(provider, model, "cost", " when cost is set", []rateField{
-		{"input", c.Input}, {"output", c.Output},
-		{"cacheRead", c.CacheRead}, {"cacheWrite", c.CacheWrite},
-	}); err != nil {
-		return err
-	}
-	for i, t := range c.Tiers {
-		if t.InputTokensAbove == nil || math.IsNaN(*t.InputTokensAbove) || math.IsInf(*t.InputTokensAbove, 0) || *t.InputTokensAbove < 0 {
-			return fmt.Errorf("provider %q model %q: cost.tiers[%d].inputTokensAbove is required and must be a finite number >= 0", provider, model, i)
-		}
-		prefix := fmt.Sprintf("cost.tiers[%d]", i)
-		if err := validateRates(provider, model, prefix, "", []rateField{
-			{"input", t.Input}, {"output", t.Output},
-			{"cacheRead", t.CacheRead}, {"cacheWrite", t.CacheWrite},
-		}); err != nil {
-			return err
 		}
 	}
 	return nil

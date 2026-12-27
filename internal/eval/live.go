@@ -10,7 +10,6 @@ import (
 	"image/color"
 	"image/png"
 	"io"
-	"math"
 	"net/http"
 	"nook/internal/agent"
 	"nook/internal/app"
@@ -31,13 +30,12 @@ import (
 // reported usage may cross a limit in one already in-flight request.
 type LiveOptions struct {
 	Config, Model string
-	MaxCostUSD    float64
 	MaxTokens     int64
 }
 
 func (o LiveOptions) Validate() error {
-	if !filepath.IsAbs(o.Config) || o.Model == "" || o.MaxTokens <= 0 || o.MaxCostUSD <= 0 || math.IsNaN(o.MaxCostUSD) || math.IsInf(o.MaxCostUSD, 0) {
-		return fmt.Errorf("live evaluation requires an absolute explicit config, pinned model, positive token and USD limits")
+	if !filepath.IsAbs(o.Config) || o.Model == "" || o.MaxTokens <= 0 {
+		return fmt.Errorf("live evaluation requires an absolute explicit config, pinned model, and positive token limit")
 	}
 	return nil
 }

@@ -304,7 +304,7 @@ func TestEffortResolveAndNormalize(t *testing.T) {
 	}
 }
 
-func TestValidateModelsAndCost(t *testing.T) {
+func TestValidateModels(t *testing.T) {
 	bad := []string{
 		// Model without an id.
 		`{"providers": {"x": {"baseUrl": "https://example.com", "models": [{"contextWindow": 100}]}}}`,
@@ -317,10 +317,6 @@ func TestValidateModelsAndCost(t *testing.T) {
 		`{"providers": {"x": {"baseUrl": "https://example.com", "models": [{"id": "m", "input": ["audio"]}]}}}`,
 		// Bad effort level.
 		`{"providers": {"x": {"baseUrl": "https://example.com", "models": [{"id": "m", "effort": "ultra"}]}}}`,
-		// Cost with a missing rate.
-		`{"providers": {"x": {"baseUrl": "https://example.com", "models": [{"id": "m", "cost": {"input": 0.2, "output": 0.8, "cacheRead": 0.05}}]}}}`,
-		// Cost with a negative rate.
-		`{"providers": {"x": {"baseUrl": "https://example.com", "models": [{"id": "m", "cost": {"input": -1, "output": 0.8, "cacheRead": 0.05, "cacheWrite": 0.2}}]}}}`,
 		// defaultModel naming a model the provider does not have.
 		`{"defaultProvider": "x", "defaultModel": "ghost", "providers": {"x": {"baseUrl": "https://example.com", "models": [{"id": "m"}]}}}`,
 		// unsupported API has no client.
@@ -339,11 +335,6 @@ func TestValidateModelsAndCost(t *testing.T) {
 		if _, err := LoadExplicit(p); err == nil {
 			t.Fatalf("config %s should be rejected", c)
 		}
-	}
-	// Zero rates are a free tier, not an absent one.
-	good := write(t, t.TempDir(), "good.json", `{"providers": {"x": {"baseUrl": "https://example.com", "models": [{"id": "m", "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "tiers": [{"inputTokensAbove": 100000, "input": 0.1, "output": 0.2, "cacheRead": 0.01, "cacheWrite": 0.02}]}}]}}}`)
-	if _, err := LoadExplicit(good); err != nil {
-		t.Fatalf("zero-cost model should be accepted: %v", err)
 	}
 }
 

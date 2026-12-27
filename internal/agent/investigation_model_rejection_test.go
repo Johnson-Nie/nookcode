@@ -13,7 +13,7 @@ import (
 
 func TestInvestigationModelLocalFailuresMakeNoChildRequest(t *testing.T) {
 	const unpricedChild = `{"id":"reader-small","maxTokens":40,"input":["text"]}`
-	const otherBase = `{"id":"reader-small","baseUrl":"https://other.example/v1","maxTokens":40,"input":["text"],"cost":{"input":2,"output":4,"cacheRead":0,"cacheWrite":0}}`
+	const otherBase = `{"id":"reader-small","baseUrl":"https://other.example/v1","maxTokens":40,"input":["text"]}`
 	for _, tc := range []struct {
 		name, models, investigation, project, reason string
 		untrusted, flat                              bool

@@ -44,9 +44,8 @@ type Result struct {
 	Passed           bool     `json:"passed"`
 	Seconds          float64  `json:"seconds"`
 	Error            string   `json:"error,omitempty"`
-	// Null means no real-model measurement was made, not zero usage/cost.
-	ProviderTokens *int64   `json:"provider_tokens"`
-	CostUSD        *float64 `json:"cost_usd"`
+	// Null means no real-model measurement was made, not zero usage.
+	ProviderTokens *int64 `json:"provider_tokens"`
 }
 type Report struct {
 	Version       int       `json:"version"`

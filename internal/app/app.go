@@ -35,7 +35,7 @@ type App struct {
 	ContextLimit     int
 	Root             string
 	// Model is the resolved model entry: id, api, baseUrl,
-	// contextWindow, maxTokens, samplingParams, headers, input, cost.
+	// contextWindow, maxTokens, samplingParams, headers, input.
 	Model config.Model
 	// Config is the loaded config file, kept so /model can re-resolve
 	// a different provider or model mid-session. Provider is the

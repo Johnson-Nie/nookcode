@@ -57,28 +57,6 @@ type PluginsConfig struct {
 	Disabled []string `json:"disabled"`
 }
 
-// ModelCost holds per-million-token pricing rates.
-// The four rates are required when a cost object is present; a rate of 0 is a
-// free tier, not an absent one. Configured model costs drive cost estimates and
-// dollar budgets unless overridden by OPENAI_PRICE_* environment variables.
-type ModelCost struct {
-	Input      *float64   `json:"input"`
-	Output     *float64   `json:"output"`
-	CacheRead  *float64   `json:"cacheRead"`
-	CacheWrite *float64   `json:"cacheWrite"`
-	Tiers      []CostTier `json:"tiers"`
-}
-
-// CostTier is one request-wide pricing tier: when total request input
-// exceeds InputTokensAbove, this tier's rates apply to the full request.
-type CostTier struct {
-	InputTokensAbove *float64 `json:"inputTokensAbove"`
-	Input            *float64 `json:"input"`
-	Output           *float64 `json:"output"`
-	CacheRead        *float64 `json:"cacheRead"`
-	CacheWrite       *float64 `json:"cacheWrite"`
-}
-
 // Model is one model on a provider, in the models-entry shape. Only ID
 // is required. ContextWindow/MaxTokens are pointers so "unset" (the
 // default) is distinguishable from an explicit value.
@@ -123,8 +101,7 @@ type Model struct {
 	DisablePromptCache *bool `json:"disablePromptCache,omitempty"`
 	// Input lists the modalities the model accepts ("text", "image").
 	// Default ["text"].
-	Input []string   `json:"input"`
-	Cost  *ModelCost `json:"cost"`
+	Input []string `json:"input"`
 }
 
 // Provider is one model provider: where to reach it, which API shape

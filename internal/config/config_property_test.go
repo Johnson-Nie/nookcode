@@ -147,21 +147,6 @@ func makePopulatedFile(rng *rand.Rand, tag string) *File {
 							"nested":      map[string]any{"k": tag},
 							"list":        []any{tag, 1},
 						},
-						Cost: &ModelCost{
-							Input:      floatPtr(0.2),
-							Output:     floatPtr(0.8),
-							CacheRead:  floatPtr(0.05),
-							CacheWrite: floatPtr(0.2),
-							Tiers: []CostTier{
-								{
-									InputTokensAbove: floatPtr(100000),
-									Input:            floatPtr(0.4),
-									Output:           floatPtr(1.6),
-									CacheRead:        floatPtr(0.1),
-									CacheWrite:       floatPtr(0.4),
-								},
-							},
-						},
 					},
 				},
 			},
@@ -238,9 +223,6 @@ func TestPropertyMergeAlgebraAndIsolation(t *testing.T) {
 		m.SamplingParams["temperature"] = 99.0
 		m.SamplingParams["nested"].(map[string]any)["k"] = "MUTATED"
 		m.SamplingParams["list"].([]any)[0] = "MUTATED"
-		*m.Cost.Input = 999
-		*m.Cost.Tiers[0].Input = 999
-		*m.Cost.Tiers[0].InputTokensAbove = 999
 
 		afterMut := snapshotJSON(t, dst)
 		if beforeMut != afterMut {
@@ -349,64 +331,7 @@ func TestPropertyValidateDurationAndCostBounds(t *testing.T) {
 		}
 	}
 
-	// 2. Cost validation rejects NaN, +Inf, -Inf, and negative numbers on all base and tier fields.
-	zero := 0.0
-	negZero := math.Copysign(0, -1)
-	validRates := []float64{zero, negZero, 1e-9, 42.5}
-	invalidRates := []float64{-1e-9, -1.0, math.NaN(), math.Inf(1), math.Inf(-1)}
-
-	makeCostFile := func(base [4]float64, tierAbove float64, tier [4]float64) *File {
-		return &File{
-			Providers: map[string]Provider{
-				"p": {
-					BaseURL: "https://example.com",
-					Models: []Model{{
-						ID: "m",
-						Cost: &ModelCost{
-							Input:      floatPtr(base[0]),
-							Output:     floatPtr(base[1]),
-							CacheRead:  floatPtr(base[2]),
-							CacheWrite: floatPtr(base[3]),
-							Tiers: []CostTier{{
-								InputTokensAbove: floatPtr(tierAbove),
-								Input:            floatPtr(tier[0]),
-								Output:           floatPtr(tier[1]),
-								CacheRead:        floatPtr(tier[2]),
-								CacheWrite:       floatPtr(tier[3]),
-							}},
-						},
-					}},
-				},
-			},
-		}
-	}
-
-	for _, okVal := range validRates {
-		f := makeCostFile([4]float64{okVal, okVal, okVal, okVal}, okVal, [4]float64{okVal, okVal, okVal, okVal})
-		if err := Validate(f); err != nil {
-			t.Fatalf("valid cost rate %v rejected: %v", okVal, err)
-		}
-	}
-
-	for _, badVal := range invalidRates {
-		for fieldIdx := range 4 {
-			base := [4]float64{0.1, 0.2, 0.05, 0.1}
-			base[fieldIdx] = badVal
-			if err := Validate(makeCostFile(base, 1000, [4]float64{0.1, 0.2, 0.05, 0.1})); err == nil {
-				t.Fatalf("base cost field[%d]=%v was accepted", fieldIdx, badVal)
-			}
-			tier := [4]float64{0.1, 0.2, 0.05, 0.1}
-			tier[fieldIdx] = badVal
-			if err := Validate(makeCostFile([4]float64{0.1, 0.2, 0.05, 0.1}, 1000, tier)); err == nil {
-				t.Fatalf("tier cost field[%d]=%v was accepted", fieldIdx, badVal)
-			}
-		}
-		if err := Validate(makeCostFile([4]float64{0.1, 0.2, 0.05, 0.1}, badVal, [4]float64{0.1, 0.2, 0.05, 0.1})); err == nil {
-			t.Fatalf("tier inputTokensAbove=%v was accepted", badVal)
-		}
-	}
-
-	// 3. Multi-provider DefaultModel ambiguity vs env-only / single-provider configs.
+	// 2. Multi-provider DefaultModel ambiguity vs env-only / single-provider configs.
 	if err := Validate(&File{
 		DefaultModel: "m1",
 		Providers: map[string]Provider{

@@ -1,5 +1,5 @@
 // harness-eval defaults to deterministic fixtures. Live calls require explicit
-// configuration, a pinned model, and suite-wide token, time and USD budgets.
+// configuration, a pinned model, and suite-wide token and time budgets.
 package main
 
 import (
@@ -19,7 +19,6 @@ func run() int {
 	root := flag.String("root", ".", "repository checkout for the scripted scenario suite")
 	liveConfig := flag.String("live-config", "", "explicit config path: opt in to real model calls")
 	model := flag.String("model", "", "pinned model selector for live evaluation")
-	cost := flag.Float64("max-cost-usd", 0, "live suite estimated USD cap; requires complete rates")
 	tokens := flag.Int64("max-tokens", 0, "live suite reported token cap")
 	duration := flag.Duration("timeout", 20*time.Minute, "whole suite deadline")
 	flag.Parse()
@@ -39,7 +38,7 @@ func run() int {
 			fmt.Fprintln(os.Stderr, absErr)
 			return 2
 		}
-		options := eval.LiveOptions{Config: config, Model: *model, MaxCostUSD: *cost, MaxTokens: *tokens}
+		options := eval.LiveOptions{Config: config, Model: *model, MaxTokens: *tokens}
 		if err := options.Validate(); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 2
@@ -62,7 +61,7 @@ func run() int {
 		}
 		report, err = eval.RunLive(ctx, options)
 	} else {
-		if *model != "" || *cost != 0 || *tokens != 0 {
+		if *model != "" || *tokens != 0 {
 			fmt.Fprintln(os.Stderr, "live model/budget flags require -live-config")
 			return 2
 		}

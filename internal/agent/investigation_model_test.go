@@ -33,11 +33,11 @@ data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"outpu
 data: {"type":"message_stop"}
 
 `
-	invParentModelJSON     = `{"id":"reasoner","maxTokens":100,"input":["text"],"cost":{"input":1,"output":10,"cacheRead":1,"cacheWrite":1}}`
-	invChildModelJSON      = `{"id":"reader-small","maxTokens":40,"input":["text"],"cost":{"input":2,"output":4,"cacheRead":2,"cacheWrite":2}}`
+	invParentModelJSON     = `{"id":"reasoner","maxTokens":100,"input":["text"]}`
+	invChildModelJSON      = `{"id":"reader-small","maxTokens":40,"input":["text"]}`
 	invModelsPairJSON      = invParentModelJSON + "," + invChildModelJSON
-	invParentZeroCacheJSON = `{"id":"reasoner","maxTokens":100,"input":["text"],"cost":{"input":1,"output":10,"cacheRead":0,"cacheWrite":0}}`
-	invChildZeroCacheJSON  = `{"id":"reader-small","maxTokens":40,"input":["text"],"cost":{"input":2,"output":4,"cacheRead":0,"cacheWrite":0}}`
+	invParentZeroCacheJSON = `{"id":"reasoner","maxTokens":100,"input":["text"]}`
+	invChildZeroCacheJSON  = `{"id":"reader-small","maxTokens":40,"input":["text"]}`
 	invZeroCachePairJSON   = invParentZeroCacheJSON + "," + invChildZeroCacheJSON
 )
 
@@ -211,8 +211,8 @@ func TestDelegateSchemaHasNoModelArgument(t *testing.T) {
 }
 
 func TestInvestigationModelRoutesSelectedChild(t *testing.T) {
-	const childModel = `{"id":"reader-small","api":"anthropic-messages","maxTokens":40,"contextWindow":4096,"input":["text"],"cost":{"input":2,"output":4,"cacheRead":0,"cacheWrite":1}}`
-	const parentModel = `{"id":"reasoner","maxTokens":100,"contextWindow":8000,"input":["text","image"],"cost":{"input":1,"output":10,"cacheRead":0,"cacheWrite":0}}`
+	const childModel = `{"id":"reader-small","api":"anthropic-messages","maxTokens":40,"contextWindow":4096,"input":["text"]}`
+	const parentModel = `{"id":"reasoner","maxTokens":100,"contextWindow":8000,"input":["text","image"]}`
 	srv, calls := scriptedServer(t, func(i int, req scriptedRequest) (int, string) {
 		switch i {
 		case 0:
@@ -284,7 +284,7 @@ func TestInvestigationModelInheritsParentAndOriginalSchema(t *testing.T) {
 }
 
 func TestInvestigationModelStaysOnParentProvider(t *testing.T) {
-	const betaChild = `{"id":"beta-reader","maxTokens":40,"input":["text"],"cost":{"input":3,"output":4,"cacheRead":3,"cacheWrite":3}}`
+	const betaChild = `{"id":"beta-reader","maxTokens":40,"input":["text"]}`
 	srv, calls := scriptedServer(t, func(i int, req scriptedRequest) (int, string) {
 		if strings.Contains(req.body, "read-only investigation") {
 			if req.model != "reader-small" || req.auth != "Bearer alpha-key" {
@@ -431,7 +431,7 @@ func TestInvestigationLimitsTreatDeclarationAsCeiling(t *testing.T) {
 }
 
 func TestInvestigationModelRequestHonorsDeclaredOutputCeiling(t *testing.T) {
-	const models = invParentModelJSON + `,{"id":"reader-small","maxTokens":311,"contextWindow":2048,"input":["text"],"cost":{"input":2,"output":4,"cacheRead":2,"cacheWrite":2}}`
+	const models = invParentModelJSON + `,{"id":"reader-small","maxTokens":311,"contextWindow":2048,"input":["text"]}`
 	srv, calls := scriptedServer(t, func(i int, req scriptedRequest) (int, string) {
 		if strings.Contains(req.body, "read-only investigation") {
 			if !strings.Contains(req.body, `"max_tokens":311`) || strings.Contains(req.body, `"max_tokens":4096`) {

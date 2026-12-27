@@ -15,11 +15,11 @@ import (
 )
 
 func TestLiveRequiresExplicitBudgetAndModel(t *testing.T) {
-	good := LiveOptions{Config: filepath.Join(t.TempDir(), "config.json"), Model: "pinned", MaxCostUSD: 1, MaxTokens: 100}
+	good := LiveOptions{Config: filepath.Join(t.TempDir(), "config.json"), Model: "pinned", MaxTokens: 100}
 	if err := good.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	for _, bad := range []LiveOptions{{}, {Config: good.Config, Model: good.Model, MaxTokens: 100}, {Config: good.Config, Model: good.Model, MaxCostUSD: 1}, {Config: good.Config, MaxCostUSD: 1, MaxTokens: 100}} {
+	for _, bad := range []LiveOptions{{}, {Config: good.Config, MaxTokens: 100}, {Config: good.Config, Model: good.Model}} {
 		if err := bad.Validate(); err == nil {
 			t.Fatalf("accepted %+v", bad)
 		}
@@ -61,7 +61,7 @@ func TestLiveBudgetGateRejectsExhaustedTokens(t *testing.T) {
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(""))}, nil
 	})
 	req, _ := http.NewRequest(http.MethodPost, "https://example.invalid", nil)
-	gate := budgetTransport{base: base, usedTokens: &used, options: LiveOptions{MaxCostUSD: 1, MaxTokens: 10}}
+	gate := budgetTransport{base: base, usedTokens: &used, options: LiveOptions{MaxTokens: 10}}
 	if _, err := gate.RoundTrip(req); err == nil {
 		t.Fatal("ignored exhausted suite token budget")
 	}
@@ -106,7 +106,7 @@ func scriptedLiveProvider(t *testing.T, steps ...scriptedCall) (LiveOptions, *at
 	if err := os.WriteFile(config, data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	return LiveOptions{Config: config, Model: "fixture-model", MaxCostUSD: 1, MaxTokens: 1000}, &calls
+	return LiveOptions{Config: config, Model: "fixture-model", MaxTokens: 1000}, &calls
 }
 
 func TestLiveTaskUsesActualHarnessAndIndependentOracle(t *testing.T) {

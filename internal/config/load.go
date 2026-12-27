@@ -180,27 +180,6 @@ func cloneAnyMap(m map[string]any) map[string]any {
 	return cp
 }
 
-func cloneModelCost(c *ModelCost) *ModelCost {
-	if c == nil {
-		return nil
-	}
-	cp := &ModelCost{
-		Input: clonePtr(c.Input), Output: clonePtr(c.Output),
-		CacheRead: clonePtr(c.CacheRead), CacheWrite: clonePtr(c.CacheWrite),
-	}
-	if c.Tiers != nil {
-		cp.Tiers = make([]CostTier, len(c.Tiers))
-		for i, t := range c.Tiers {
-			cp.Tiers[i] = CostTier{
-				InputTokensAbove: clonePtr(t.InputTokensAbove),
-				Input:            clonePtr(t.Input), Output: clonePtr(t.Output),
-				CacheRead: clonePtr(t.CacheRead), CacheWrite: clonePtr(t.CacheWrite),
-			}
-		}
-	}
-	return cp
-}
-
 func cloneModel(m Model) Model {
 	m.ContextWindow = clonePtr(m.ContextWindow)
 	m.MaxTokens = clonePtr(m.MaxTokens)
@@ -210,7 +189,6 @@ func cloneModel(m Model) Model {
 	m.SamplingParams = cloneAnyMap(m.SamplingParams)
 	m.Headers = maps.Clone(m.Headers)
 	m.Input = slices.Clone(m.Input)
-	m.Cost = cloneModelCost(m.Cost)
 	return m
 }
 
