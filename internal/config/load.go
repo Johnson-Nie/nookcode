@@ -244,7 +244,25 @@ func Merge(dst, src *File) {
 	overrideSlice(&dst.BashEnv, src.BashEnv)
 
 	if src.Plugins != nil {
-		dst.Plugins = &PluginsConfig{Disabled: slices.Clone(src.Plugins.Disabled)}
+		if dst.Plugins == nil {
+			dst.Plugins = &PluginsConfig{Disabled: slices.Clone(src.Plugins.Disabled)}
+		} else {
+			seen := make(map[string]bool, len(dst.Plugins.Disabled))
+			merged := make([]string, 0, len(dst.Plugins.Disabled)+len(src.Plugins.Disabled))
+			for _, name := range dst.Plugins.Disabled {
+				if !seen[name] {
+					seen[name] = true
+					merged = append(merged, name)
+				}
+			}
+			for _, name := range src.Plugins.Disabled {
+				if !seen[name] {
+					seen[name] = true
+					merged = append(merged, name)
+				}
+			}
+			dst.Plugins = &PluginsConfig{Disabled: merged}
+		}
 	}
 	if src.Verification != nil {
 		policy := *src.Verification

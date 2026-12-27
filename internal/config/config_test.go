@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -477,24 +478,24 @@ func TestPluginsDisabledParse(t *testing.T) {
 	}
 }
 
-func TestMergePluginsReplaces(t *testing.T) {
+func TestMergePluginsUnions(t *testing.T) {
 	global := &File{Plugins: &PluginsConfig{Disabled: []string{"a", "b"}}}
-	project := &File{Plugins: &PluginsConfig{Disabled: []string{"c"}}}
+	project := &File{Plugins: &PluginsConfig{Disabled: []string{"b", "c"}}}
 	Merge(global, project)
-	if len(global.Plugins.Disabled) != 1 || global.Plugins.Disabled[0] != "c" {
-		t.Fatalf("merged disabled = %v, want [c]", global.Plugins.Disabled)
+	if !slices.Equal(global.Plugins.Disabled, []string{"a", "b", "c"}) {
+		t.Fatalf("merged disabled = %v, want [a b c]", global.Plugins.Disabled)
 	}
 	// A project file with no plugins section keeps the global one.
 	global = &File{Plugins: &PluginsConfig{Disabled: []string{"a"}}}
 	Merge(global, &File{})
-	if len(global.Plugins.Disabled) != 1 || global.Plugins.Disabled[0] != "a" {
+	if !slices.Equal(global.Plugins.Disabled, []string{"a"}) {
 		t.Fatalf("merged disabled = %v, want [a]", global.Plugins.Disabled)
 	}
-	// An explicit empty list replaces too: it re-enables everything.
+	// An explicit empty list in project config keeps global disables.
 	global = &File{Plugins: &PluginsConfig{Disabled: []string{"a"}}}
 	Merge(global, &File{Plugins: &PluginsConfig{Disabled: []string{}}})
-	if global.Plugins == nil || len(global.Plugins.Disabled) != 0 {
-		t.Fatalf("merged disabled = %v, want []", global.Plugins)
+	if global.Plugins == nil || !slices.Equal(global.Plugins.Disabled, []string{"a"}) {
+		t.Fatalf("merged disabled = %v, want [a]", global.Plugins)
 	}
 }
 
