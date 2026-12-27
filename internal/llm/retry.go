@@ -72,6 +72,11 @@ func IsRetryable(err error) bool {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return false
 	}
+	var runaway *RunawayToolInputError
+	var reasoning *ReasoningLoopError
+	if errors.As(err, &runaway) || errors.As(err, &reasoning) {
+		return false
+	}
 	var transport RetryableTransportError
 	if errors.As(err, &transport) {
 		return true

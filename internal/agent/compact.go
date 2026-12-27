@@ -1099,6 +1099,9 @@ func (c *Config) commitCheckpointWithStats(msgs []llm.Message, usage llm.Usage, 
 	}
 	c.ResetPromptTokenState()
 	c.sessionSync = nil
+	if c.ContextLimit > 0 {
+		c.compactThrash.noteCompacted()
+	}
 	out := append(system, replacement...)
 	stats.AfterMessages = len(replacement)
 	stats.AfterTokens = estimatePromptTokens(c.promptView(c.requestMessagesForEstimate(out)), defs)

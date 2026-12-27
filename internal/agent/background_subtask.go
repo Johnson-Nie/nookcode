@@ -40,7 +40,13 @@ func (s *activeSubtasks) start(parent context.Context, status SubtaskStatus, dea
 	if s.byID == nil {
 		s.byID = make(map[string]*liveSubtask)
 	}
-	ctx, cancel := context.WithDeadline(parent, deadline)
+	var ctx context.Context
+	var cancel context.CancelFunc
+	if deadline.IsZero() {
+		ctx, cancel = context.WithCancel(parent)
+	} else {
+		ctx, cancel = context.WithDeadline(parent, deadline)
+	}
 	status.Status = "running"
 	s.byID[status.InvocationID] = &liveSubtask{status, ctx, cancel}
 	return ctx

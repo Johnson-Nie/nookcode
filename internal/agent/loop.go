@@ -184,6 +184,12 @@ func (c *Config) runTask(ctx context.Context, history []llm.Message, reviewInten
 		}
 		c.LastPromptTokens = usage.PromptTokens
 		c.lastPromptEstimate = estimatePromptTokens(apiMsgs, c.Tools)
+		if usage.PromptTokens > 0 && c.compactThrash.verify(usage.PromptTokens, c.contextBudget()) {
+			c.emit(Event{
+				Kind: EventNotice,
+				Text: fmt.Sprintf("Context remained at %d/%d tokens after compaction (budget %d); suspending auto-compaction until context changes significantly.", usage.PromptTokens, c.ContextLimit, c.contextBudget()),
+			})
+		}
 		t.lastText = assistant.Content
 
 		beforeCollection := len(t.msgs)

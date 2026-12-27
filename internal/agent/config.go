@@ -140,6 +140,7 @@ type Config struct {
 	progress          *turnProgress
 	sessionSync       *sessionSyncState
 	lastSummaryMode   string
+	compactThrash     compactThrashState
 }
 
 // ApprovalMode returns the current approval policy safely across goroutines.
@@ -260,6 +261,7 @@ func (c *Config) ResetSessionState() {
 	c.verifier = nil
 	c.sessionSync = nil
 	c.lastSummaryMode = ""
+	c.compactThrash = compactThrashState{}
 }
 
 // storeAppend is the session write persist uses. Tests replace it to fail one record.

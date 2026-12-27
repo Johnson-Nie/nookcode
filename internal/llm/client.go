@@ -378,8 +378,29 @@ func (c *Client) Chat(ctx context.Context, messages []Message, tools []ToolDef, 
 func (c *Client) Stream(ctx context.Context, messages []Message, tools []ToolDef, onText func(string), onDone func(Message, Usage), onThinking func(string)) (err error) {
 	ctx, finish := startRequestTrace(ctx)
 	defer func() { finish(err) }()
+	streamCtx, cancelStream := context.WithCancel(ctx)
+	defer cancelStream()
+	var thinkErr atomic.Pointer[ReasoningLoopError]
+	var rg reasoningLoopGuard
+	innerThinking := onThinking
+	onThinking = func(s string) {
+		if thinkErr.Load() != nil {
+			return
+		}
+		if re := rg.feed(s); re != nil {
+			thinkErr.Store(re)
+			cancelStream()
+			return
+		}
+		if innerThinking != nil {
+			innerThinking(s)
+		}
+	}
 	done := onDone
 	onDone = func(m Message, u Usage) {
+		if thinkErr.Load() != nil {
+			return
+		}
 		u.normalize()
 		if done != nil {
 			done(m, u)
@@ -390,13 +411,18 @@ func (c *Client) Stream(ctx context.Context, messages []Message, tools []ToolDef
 	}
 	switch c.Mode() {
 	case "responses":
-		return c.streamResponses(ctx, messages, tools, onText, onDone, onThinking)
+		err = c.streamResponses(streamCtx, messages, tools, onText, onDone, onThinking)
 	case "anthropic":
-		return c.streamAnthropic(ctx, messages, tools, onText, onDone, onThinking)
+		err = c.streamAnthropic(streamCtx, messages, tools, onText, onDone, onThinking)
 	case "gemini":
-		return c.streamGemini(ctx, messages, tools, onText, onDone, onThinking)
+		err = c.streamGemini(streamCtx, messages, tools, onText, onDone, onThinking)
+	default:
+		err = c.streamChat(streamCtx, messages, tools, onText, onDone, onThinking)
 	}
-	return c.streamChat(ctx, messages, tools, onText, onDone, onThinking)
+	if re := thinkErr.Load(); re != nil {
+		return re
+	}
+	return err
 }
 
 func isStructuralSamplingKey(k string) bool {

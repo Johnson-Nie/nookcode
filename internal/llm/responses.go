@@ -271,6 +271,7 @@ func (c *Client) streamResponses(ctx context.Context, messages []Message, tools 
 	}
 	accs := map[string]*acc{} // keyed by item_id
 	order := []string{}
+	runaway := newRunawayToolGuard()
 	reasoningSeen := map[string]bool{}
 	sawTextDelta := false
 	appendMessageText := func(parts []responsesContentPart) {
@@ -348,6 +349,9 @@ func (c *Client) streamResponses(ctx context.Context, messages []Message, tools 
 				return protocolError("responses", "arguments delta outside open item %q", id)
 			}
 			a.args.WriteString(ev.Delta)
+			if err := runaway.feed(a.callID, a.name, ev.Delta); err != nil {
+				return err
+			}
 		case "response.function_call_arguments.done":
 			id := ev.ItemID
 			a, ok := accs[id]
@@ -363,6 +367,7 @@ func (c *Client) streamResponses(ctx context.Context, messages []Message, tools 
 				a.args.WriteString(ev.Arguments)
 			}
 			a.argsDone = true
+			runaway.finish(a.callID)
 		case "response.output_item.done":
 			switch ev.Item.Type {
 			case "reasoning":

@@ -27,12 +27,25 @@ type investigationHost struct {
 	pendingClient *llm.Client
 	posts         chan struct{}
 	postReserved  bool // ownership transfers to the relay goroutine on dispatch
+	timeout       time.Duration
+	timer         *activeDeadline
+	expired       atomic.Bool
 }
 
 func (h *investigationHost) run(ctx context.Context, spec *investigationSpec) investigationResult {
 	if err := ctx.Err(); err != nil {
 		return failedInvestigation("abort", err)
 	}
+	runCtx, cancelRun := context.WithCancel(ctx)
+	defer cancelRun()
+	if h.timeout > 0 {
+		h.timer = newActiveDeadline(h.timeout, func() {
+			h.expired.Store(true)
+			cancelRun()
+		})
+		defer h.timer.stop()
+	}
+	ctx = runCtx
 	self, err := os.Executable()
 	if err != nil {
 		return failedInvestigation("child_exit", err)
@@ -155,6 +168,7 @@ func (h *investigationHost) serve(ctx context.Context, reader io.Reader, writer 
 			reply.Cancel = true
 		case reply = <-dialog:
 			dialog = nil
+			h.timer.resume()
 		case frame := <-frames:
 			reply.Provider = frame
 			if frame.StatusCode == 0 && len(frame.Data) == 0 {
@@ -185,6 +199,7 @@ func (h *investigationHost) serve(ctx context.Context, reader io.Reader, writer 
 				}
 				return *req.Result
 			case "ask", "continue":
+				h.timer.pause()
 				dialog = h.dialog(dialogCtx, req)
 				continue
 			default:

@@ -237,7 +237,15 @@ func (t *taskRun) promptView() []llm.Message {
 }
 
 func (t *taskRun) maybeCompact() error {
-	if t.c.ContextLimit <= 0 || t.c.contextTokens(t.promptView(), t.c.Tools) < t.c.contextBudget() {
+	if t.c.ContextLimit <= 0 {
+		return nil
+	}
+	est := t.c.contextTokens(t.promptView(), t.c.Tools)
+	budget := t.c.contextBudget()
+	if !t.c.compactThrash.allow(est, budget, t.c.ContextLimit) {
+		return nil
+	}
+	if est < budget {
 		return nil
 	}
 	var prepare *checkpointPreparation

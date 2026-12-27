@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"nook/internal/tools"
 )
@@ -225,12 +226,65 @@ func (g *DoomLoopGuard) Observe(key, obs string) {
 	if key != g.lastKey {
 		return
 	}
-	if g.hasObs && obs != g.lastObs {
+	norm := normalizeObservationForDoomLoop(obs)
+	if g.hasObs && norm != g.lastObs {
 		g.clearStreak()
 		return
 	}
-	g.lastObs = obs
+	g.lastObs = norm
 	g.hasObs = true
+}
+
+func isVolatileJSONKey(k string) bool {
+	return strings.HasSuffix(k, "Ms") || strings.HasSuffix(k, "At") ||
+		strings.EqualFold(k, "timestamp") || strings.EqualFold(k, "duration_ms") ||
+		strings.EqualFold(k, "elapsed_ms")
+}
+
+func stripVolatileJSONFields(v any) any {
+	switch n := v.(type) {
+	case map[string]any:
+		for k, child := range n {
+			if isVolatileJSONKey(k) {
+				switch child.(type) {
+				case map[string]any, []any:
+					n[k] = stripVolatileJSONFields(child)
+				default:
+					delete(n, k)
+				}
+				continue
+			}
+			n[k] = stripVolatileJSONFields(child)
+		}
+		return n
+	case []any:
+		for i, child := range n {
+			n[i] = stripVolatileJSONFields(child)
+		}
+		return n
+	default:
+		return v
+	}
+}
+
+// normalizeObservationForDoomLoop strips volatile scalar timing fields (*Ms,
+// *At, timestamp, duration_ms, elapsed_ms) from JSON observations so repeated
+// identical calls carrying fresh timings still trip the doom-loop guard.
+func normalizeObservationForDoomLoop(obs string) string {
+	trimmed := strings.TrimSpace(obs)
+	if len(trimmed) == 0 || (trimmed[0] != '{' && trimmed[0] != '[') {
+		return obs
+	}
+	var payload any
+	if json.Unmarshal([]byte(trimmed), &payload) != nil {
+		return obs
+	}
+	cleaned := stripVolatileJSONFields(payload)
+	b, err := json.Marshal(cleaned)
+	if err != nil {
+		return obs
+	}
+	return string(b)
 }
 
 func (g *DoomLoopGuard) clearStreak() {

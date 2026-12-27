@@ -595,6 +595,7 @@ func (c *Client) streamAnthropic(ctx context.Context, messages []Message, tools 
 	var contentBuf strings.Builder
 	accs := map[int]*acc{}
 	order := []int{}
+	runaway := newRunawayToolGuard()
 
 	sawStop := false
 	var ev anthropicEvent
@@ -689,6 +690,9 @@ func (c *Client) streamAnthropic(ctx context.Context, messages []Message, tools 
 					return protocolError("anthropic", "input JSON delta in non-tool block")
 				}
 				current.args.WriteString(ev.Delta.PartialJSON)
+				if err := runaway.feed(current.id, current.name, ev.Delta.PartialJSON); err != nil {
+					return err
+				}
 				// redacted_thinking has no text: there is nothing
 				// to forward, so it is ignored entirely.
 			}
@@ -698,6 +702,7 @@ func (c *Client) streamAnthropic(ctx context.Context, messages []Message, tools 
 				return protocolError("anthropic", "stop outside open content block %d", idx)
 			}
 			a.done = true
+			runaway.finish(a.id)
 		case "message_delta":
 			msg.FinishReason = ev.Delta.StopReason
 			if ev.Usage != nil && ev.Usage.hasOutput {

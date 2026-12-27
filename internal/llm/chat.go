@@ -94,6 +94,7 @@ func (c *Client) streamChat(ctx context.Context, messages []Message, tools []Too
 	}
 	accs := map[int]*acc{}
 	order := []int{}
+	runaway := newRunawayToolGuard()
 
 	var chunk streamChunk
 	hasUsage := false
@@ -163,6 +164,9 @@ func (c *Client) streamChat(ctx context.Context, messages []Message, tools []Too
 					a.name = tc.Function.Name
 				}
 				a.args.WriteString(tc.Function.Arguments)
+				if err := runaway.feed(a.id, a.name, tc.Function.Arguments); err != nil {
+					return err
+				}
 			}
 		}
 		return nil

@@ -114,7 +114,9 @@ func (c *Config) streamStepWithClient(ctx context.Context, client *llm.Client, o
 		contextOverflow := llm.IsContextLengthExceeded(err)
 		retry := !doneSeen && !contextOverflow && ctx.Err() == nil && llm.IsRetryable(err) && attempt < attempts
 		var protocolErr *llm.ProtocolError
-		if !doneSeen && outputSeen && (retry || contextOverflow || errors.As(err, &protocolErr)) {
+		var runawayErr *llm.RunawayToolInputError
+		var reasoningErr *llm.ReasoningLoopError
+		if !doneSeen && (outputSeen || errors.As(err, &runawayErr) || errors.As(err, &reasoningErr)) && (retry || contextOverflow || errors.As(err, &protocolErr) || errors.As(err, &runawayErr) || errors.As(err, &reasoningErr)) {
 			next := 0
 			if retry {
 				next = attempt + 1
@@ -154,20 +156,39 @@ func (c *Config) streamVisibleStep(ctx context.Context, request []llm.Message, d
 }
 
 // streamTurnStep compacts and rebuilds the request if the provider reports
-// a context overflow despite the local estimate.
+// a context overflow despite the local estimate, and grants one nudged
+// re-request when a streaming tool call's arguments degenerate into a loop.
 func (c *Config) streamTurnStep(ctx context.Context, history, initialView []llm.Message, guidance *guidanceTurn, total *llm.Usage) (streamedStep, []llm.Message, []llm.Message, bool, error) {
 	const maxOverflowCompactions = 2
-	for compactions := 0; ; compactions++ {
+	const maxRunawayRetries = 1
+	compactions := 0
+	runawayRetries := 0
+	nudge := ""
+	for {
 		request := initialView
 		if compactions > 0 || request == nil {
 			request = c.promptView(history)
 		}
+		if nudge != "" {
+			request = append(request[:len(request):len(request)], llm.Message{
+				Role:    "user",
+				Kind:    "runaway_nudge",
+				Content: nudge,
+			})
+		}
 		result, err := c.streamVisibleStep(ctx, request, c.Tools, 0)
 		c.addObservedUsage(total, result.spent)
 		c.emit(Event{Kind: EventStepUsage, Usage: result.spent})
+		var runaway *llm.RunawayToolInputError
+		if errors.As(err, &runaway) && ctx.Err() == nil && c.persistErr == nil && runawayRetries < maxRunawayRetries {
+			runawayRetries++
+			nudge = fmt.Sprintf("Your previous %s tool call did not run because its arguments degenerated into repeated %q and the stream was stopped. Write the tool call again with the actual arguments needed for the task.", runaway.ToolName, runaway.Unit)
+			continue
+		}
 		if !llm.IsContextLengthExceeded(err) || ctx.Err() != nil || c.persistErr != nil || compactions >= maxOverflowCompactions {
 			return result, request, history, compactions > 0, err
 		}
+		compactions++
 		prepare := &checkpointPreparation{guidance: guidance, skipFork: true}
 		compacted, usage, compactErr := c.compactMessagesPrepared(ctx, history, true, prepare)
 		c.addObservedUsage(total, usage)

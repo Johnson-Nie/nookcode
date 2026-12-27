@@ -14,7 +14,7 @@ import (
 	"nook/internal/tools"
 )
 
-const (
+var (
 	maxSubtaskSteps         = 8
 	maxWritableSubtaskSteps = 20
 	subtaskTimeout          = 5 * time.Minute
@@ -246,8 +246,8 @@ func (d *delegation) start(background bool) {
 	if d.spec != nil && d.spec.HTTPTimeout != nil {
 		d.posts = d.parent.providerRelays.slots(background)
 	}
-	deadline := time.Now().Add(subtaskTimeout)
-	if parentDeadline, ok := d.ctx.Deadline(); ok && parentDeadline.Before(deadline) {
+	deadline := time.Time{}
+	if parentDeadline, ok := d.ctx.Deadline(); ok {
 		deadline = parentDeadline
 	}
 	d.ctx = d.parent.activeSubtasks.start(d.ctx, SubtaskStatus{InvocationID: inv.ID, ToolCallID: inv.ToolCallID,
@@ -263,7 +263,7 @@ func (d *delegation) run() subtaskCompletion {
 	if model == nil {
 		model = d.parent
 	}
-	host := investigationHost{parent: d.parent, model: model, posts: d.posts}
+	host := investigationHost{parent: d.parent, model: model, posts: d.posts, timeout: subtaskTimeout}
 	var result investigationResult
 	if d.specErr != nil {
 		result = failedInvestigation("error", d.specErr)
@@ -281,6 +281,8 @@ func (d *delegation) run() subtaskCompletion {
 	}
 	switch {
 	case report.Reason == "forced_stop", report.Reason == "approval_detached":
+	case host.expired.Load():
+		report.Status, report.Reason = "failed", "child_deadline"
 	case errors.Is(cancelErr, context.Canceled):
 		report.Status, report.Reason = "cancelled", string(TerminalAbort)
 	case errors.Is(cancelErr, context.DeadlineExceeded):
