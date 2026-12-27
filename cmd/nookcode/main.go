@@ -19,6 +19,7 @@ import (
 	"nook/internal/buildinfo"
 	"nook/internal/input"
 	"nook/internal/llm"
+	"nook/internal/plugins"
 	"nook/internal/rpc"
 	"nook/internal/session"
 )
@@ -40,6 +41,7 @@ func main() {
 		rpcMode       = flag.Bool("rpc", false, "RPC mode: JSONL over stdin/stdout for a GUI (see README); stdout carries protocol data only")
 		showVersion   = flag.Bool("version", false, "print version and exit")
 		doctorMode    = flag.Bool("doctor", false, "check configuration, providers, sandbox, and local tool dependencies")
+		checkPlugin   = flag.String("check-plugin", "", "validate a single plugin directory and print its metadata as JSON")
 	)
 	cf := app.RegisterCommonFlags(flag.CommandLine)
 	flag.Parse()
@@ -49,6 +51,18 @@ func main() {
 	}
 	if *doctorMode {
 		if err := runDoctor(os.Stdout, *cf.Root, *cf.Config); err != nil {
+			fatal(err)
+		}
+		return
+	}
+	if *checkPlugin != "" {
+		info, err := plugins.Check(context.Background(), *checkPlugin)
+		if err != nil {
+			fatal(err)
+		}
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(info); err != nil {
 			fatal(err)
 		}
 		return
