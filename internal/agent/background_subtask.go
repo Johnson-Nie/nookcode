@@ -196,9 +196,16 @@ func (c *Config) backgroundPending() int {
 	return c.background.pending
 }
 
+func (c *Config) backgroundLimit() int {
+	if c != nil && c.MaxBackgroundSubtasks > 0 {
+		return c.MaxBackgroundSubtasks
+	}
+	return maxBackgroundSubtasks
+}
+
 func (c *Config) startBackground(d *delegation) {
 	if c.background == nil {
-		c.background = &backgroundSubtasks{done: make(chan subtaskCompletion, maxBackgroundSubtasks)}
+		c.background = &backgroundSubtasks{done: make(chan subtaskCompletion, c.backgroundLimit())}
 	}
 	b := c.background
 	b.pending++
@@ -211,14 +218,15 @@ func (c *Config) startBackground(d *delegation) {
 // cancelling or blocking behind it. Returns false when the background slots
 // are full or the child is already finishing/cancelled.
 func (c *Config) promoteRunningSubtask(d *delegation, doneCh <-chan subtaskCompletion) bool {
-	if c.backgroundPending() >= maxBackgroundSubtasks {
+	limit := c.backgroundLimit()
+	if c.backgroundPending() >= limit {
 		return false
 	}
 	if !c.activeSubtasks.markBackground(d.inv.ID) {
 		return false
 	}
 	if c.background == nil {
-		c.background = &backgroundSubtasks{done: make(chan subtaskCompletion, maxBackgroundSubtasks)}
+		c.background = &backgroundSubtasks{done: make(chan subtaskCompletion, limit)}
 	}
 	b := c.background
 	b.pending++

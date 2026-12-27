@@ -202,8 +202,8 @@ func (c *Config) delegate(ctx context.Context, inv llm.ToolInvocation, intent ap
 	if args.Writable && (c.ActiveToolMode() == ToolModePlan || (!toolOffered(c.Tools, "write") && !toolOffered(c.Tools, "edit") && !toolOffered(c.Tools, "bash"))) {
 		return res, nil, false, nil, errors.New("writable delegation is not available in read-only mode")
 	}
-	if args.Background && c.background != nil && c.background.pending >= maxBackgroundSubtasks {
-		return res, nil, false, nil, fmt.Errorf("all %d background investigation slots are occupied", maxBackgroundSubtasks)
+	if args.Background && c.background != nil && c.background.pending >= c.backgroundLimit() {
+		return res, nil, false, nil, fmt.Errorf("all %d background investigation slots are occupied", c.backgroundLimit())
 	}
 	var wt *worktreeHandle
 	if args.Writable {
