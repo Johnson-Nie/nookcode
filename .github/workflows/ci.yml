@@ -1,13 +1,9 @@
-name: Build CLI
+name: CI
 
 on:
   pull_request:
   workflow_dispatch:
-  push:
-    branches:
-      - main
-    tags:
-      - 'v*'
+  workflow_call:
 
 permissions:
   contents: read
@@ -92,42 +88,3 @@ jobs:
           $env:NOOK_PACKAGED_DIR = "$env:RUNNER_TEMP/extracted"
           go test ./cmd/nookcode -run '^TestPackagedRelease$' -count=1 -timeout=60s
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-  archives:
-    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version: '1.27'
-          cache: true
-      - name: Build release archives
-        env:
-          RELEASE_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
-        run: |
-          go run ./cmd/nook-package -version "$RELEASE_VERSION" -out dist
-          (cd dist && sha256sum *.tar.gz *.zip > SHA256SUMS)
-      - uses: actions/upload-artifact@v7
-        with:
-          name: nookcode-archives
-          path: dist/
-          retention-days: 30
-
-  release:
-    needs: [native, windows, archives]
-    if: startsWith(github.ref, 'refs/tags/')
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v7
-        with:
-          name: nookcode-archives
-          path: dist
-      - name: Create release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.ref_name }}
-        run: gh release create "$RELEASE_TAG" dist/* --title "$RELEASE_TAG" --generate-notes
