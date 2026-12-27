@@ -485,6 +485,16 @@ func (s *Server) execControl(ctx context.Context, req Request) (data any, refres
 			return nil, false, err
 		}
 		return commandResponse{OK: true, Output: out}, true, nil
+	case "reload_plugins":
+		errs := s.app.ReloadPlugins(ctx)
+		warnings := make([]string, 0, len(errs))
+		for _, err := range errs {
+			warnings = append(warnings, err.Error())
+		}
+		return struct {
+			Plugins  []pluginRow `json:"plugins"`
+			Warnings []string    `json:"warnings,omitempty"`
+		}{Plugins: s.pluginsList(), Warnings: warnings}, true, nil
 	default:
 		return nil, false, fmt.Errorf("unknown control request %q", req.Type)
 	}
