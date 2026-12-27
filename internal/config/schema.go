@@ -147,6 +147,7 @@ type File struct {
 
 	Mode                         string               `json:"mode"`
 	MaxSteps                     *int                 `json:"maxSteps"`
+	MaxBackgroundSubtasks        *int                 `json:"maxBackgroundSubtasks,omitempty"`
 	MaxFailedFixAttempts         *int                 `json:"maxFailedFixAttempts"`
 	BashTimeoutSeconds           *int                 `json:"bashTimeoutSeconds"`
 	BashOutputInlineMaxBytes     *int                 `json:"bashOutputInlineMaxBytes,omitempty"`

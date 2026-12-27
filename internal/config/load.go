@@ -218,6 +218,7 @@ func Merge(dst, src *File) {
 	overrideString(&dst.TUITheme, src.TUITheme)
 
 	overridePtrClone(&dst.MaxSteps, src.MaxSteps)
+	overridePtrClone(&dst.MaxBackgroundSubtasks, src.MaxBackgroundSubtasks)
 	overridePtrClone(&dst.MaxFailedFixAttempts, src.MaxFailedFixAttempts)
 	overridePtrClone(&dst.BashTimeoutSeconds, src.BashTimeoutSeconds)
 	overridePtrClone(&dst.BashOutputInlineMaxBytes, src.BashOutputInlineMaxBytes)
