@@ -250,6 +250,7 @@ func TestClearQueueEmptyLeavesRunningTurn(t *testing.T) {
 	if data, _ := resp["data"].(map[string]any); data["disposition"] != "started" {
 		t.Fatalf("prompt disposition = %v, want started", data["disposition"])
 	}
+	d.waitFor("turn_started", 5*time.Second)
 	d.send(map[string]any{"id": "cq", "type": "clear_queue"})
 	cq := d.waitForResponse("cq", 5*time.Second)
 	if data, _ := cq["data"].(map[string]any); data["cleared"] != float64(0) {
