@@ -34,7 +34,7 @@ func formatSubtaskPrompt(scope string, defs []llm.ToolDef) string {
 }
 
 func investigationPrompt(defs []llm.ToolDef) string {
-	return formatSubtaskPrompt("Conduct a read-only investigation within the parent's workspace. Follow applicable project guidance and approval requirements. Return concise findings to the parent.", defs)
+	return formatSubtaskPrompt("Conduct a read-only investigation within the parent's workspace. Follow applicable project guidance and approval requirements. Return concise findings to the parent, separating confirmed facts (with file paths and symbols), unconfirmed items, and any suggested edits (do not modify files).", defs)
 }
 
 func investigationTools(offered []llm.ToolDef) []llm.ToolDef {
@@ -49,7 +49,7 @@ func investigationTools(offered []llm.ToolDef) []llm.ToolDef {
 }
 
 func writableSubtaskPrompt(defs []llm.ToolDef) string {
-	return formatSubtaskPrompt("Complete the delegated coding task inside an isolated temporary git worktree. You may read, write, edit files, and run shell commands to verify your changes. The parent working tree is untouched; changed files and diff are summarized back to the parent automatically. Return a concise summary of what you changed and verified.", defs)
+	return formatSubtaskPrompt("Complete the delegated coding task inside an isolated temporary git worktree. You may read, write, edit files, and run shell commands to verify your changes. The parent working tree is untouched; changed files and diff are summarized back to the parent automatically. End with a concise report covering: (1) changes made (files and behavior), (2) verification run (exact commands and results), (3) what was not verified and why, and (4) remaining risks or open items.", defs)
 }
 
 func writableSubtaskTools(offered []llm.ToolDef) []llm.ToolDef {
@@ -263,7 +263,14 @@ func (d *delegation) run() subtaskCompletion {
 	if model == nil {
 		model = d.parent
 	}
-	host := investigationHost{parent: d.parent, model: model, posts: d.posts, timeout: subtaskTimeout}
+	host := investigationHost{
+		parent:  d.parent,
+		model:   model,
+		posts:   d.posts,
+		timeout: subtaskTimeout,
+		invID:   inv.ID,
+		steer:   d.parent.activeSubtasks.steerChannel(inv.ID),
+	}
 	var result investigationResult
 	if d.specErr != nil {
 		result = failedInvestigation("error", d.specErr)

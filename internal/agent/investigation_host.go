@@ -30,6 +30,8 @@ type investigationHost struct {
 	timeout       time.Duration
 	timer         *activeDeadline
 	expired       atomic.Bool
+	invID         string
+	steer         <-chan string
 }
 
 func (h *investigationHost) run(ctx context.Context, spec *investigationSpec) investigationResult {
@@ -160,16 +162,23 @@ func (h *investigationHost) serve(ctx context.Context, reader io.Reader, writer 
 		}
 	}()
 	cancelled := ctx.Done()
+	steer := h.steer
 	for {
 		var reply investigationReply
 		select {
 		case <-cancelled:
 			cancelled = nil
+			steer = nil
 			reply.Cancel = true
+		case text := <-steer:
+			reply.Steer = text
 		case reply = <-dialog:
 			dialog = nil
 			h.timer.resume()
 		case frame := <-frames:
+			if h.parent != nil {
+				h.parent.activeSubtasks.touch(h.invID)
+			}
 			reply.Provider = frame
 			if frame.StatusCode == 0 && len(frame.Data) == 0 {
 				frames = nil
@@ -177,6 +186,9 @@ func (h *investigationHost) serve(ctx context.Context, reader io.Reader, writer 
 		case item := <-input:
 			if item.err != nil {
 				return failedInvestigation("child_exit", fmt.Errorf("investigation exited before its result: %w", item.err))
+			}
+			if h.parent != nil {
+				h.parent.activeSubtasks.touch(h.invID)
 			}
 			req := item.request
 			if dialog != nil {

@@ -29,7 +29,7 @@ type Request struct {
 	// set_model, list_sessions, search_sessions, rename_session,
 	// resume_session, delete_session, set_tool_mode, set_approval_mode,
 	// undo, rollback, prune_artifacts, stop_job, list_plugins, list_models,
-	// list_skills, history, subtasks, cancel_subtask, command.
+	// list_skills, history, subtasks, cancel_subtask, steer_subtask, command.
 	Type string `json:"type"`
 	// Message is the task for prompt, and the raw args string for
 	// command (the text after "/name", unparsed).
@@ -87,7 +87,7 @@ type Request struct {
 	ConnectionID string `json:"connection_id,omitempty"`
 	// JobID identifies a background job for stop_job.
 	JobID string `json:"job_id,omitempty"`
-	// InvocationID selects the delegate call for cancel_subtask.
+	// InvocationID selects the delegate call for cancel_subtask and steer_subtask.
 	InvocationID string `json:"invocation_id,omitempty"`
 	// TrashID identifies a trashed session entry for restore_trash and purge_trash.
 	TrashID string `json:"trash_id,omitempty"`
@@ -244,6 +244,9 @@ type (
 	}
 	cancelSubResponse struct {
 		Cancelled bool `json:"cancelled"`
+	}
+	steerSubResponse struct {
+		Steered bool `json:"steered"`
 	}
 	pruneResponse struct {
 		DeletedBlobs   int   `json:"deleted_blobs"`

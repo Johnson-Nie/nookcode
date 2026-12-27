@@ -63,7 +63,8 @@ type investigationResult struct {
 }
 
 type investigationReply struct {
-	Cancel              bool // asynchronous, never consumes the reply to a request
+	Cancel              bool   // asynchronous, never consumes the reply to a request
+	Steer               string `json:",omitempty"` // asynchronous follow-up delivered at child step boundaries
 	Mode                string
 	Approved            bool
 	Decision            ContinuationDecision
@@ -85,11 +86,30 @@ func (r investigationReply) err() error {
 }
 
 type investigationPeer struct {
-	reviewer  *llm.Client // parent's model for automatic approvals
-	out       *json.Encoder
-	writeMu   sync.Mutex
-	exchanges sync.Map // attempt ID to *providerExchange
-	replies   <-chan investigationReply
+	reviewer      *llm.Client // parent's model for automatic approvals
+	out           *json.Encoder
+	writeMu       sync.Mutex
+	steerMu       sync.Mutex
+	pendingSteers []string
+	exchanges     sync.Map // attempt ID to *providerExchange
+	replies       <-chan investigationReply
+}
+
+func (p *investigationPeer) queueSteer(text string) {
+	p.steerMu.Lock()
+	p.pendingSteers = append(p.pendingSteers, text)
+	p.steerMu.Unlock()
+}
+
+func (p *investigationPeer) takeSteers() []string {
+	p.steerMu.Lock()
+	defer p.steerMu.Unlock()
+	if len(p.pendingSteers) == 0 {
+		return nil
+	}
+	out := p.pendingSteers
+	p.pendingSteers = nil
+	return out
 }
 
 // The serial child loop has at most one request outstanding. Losing the
@@ -135,6 +155,8 @@ func serveInvestigation() int {
 			}
 			if r.Cancel {
 				cancel()
+			} else if r.Steer != "" {
+				peer.queueSteer(r.Steer)
 			} else if r.Provider != nil {
 				peer.receiveProviderFrame(r.Provider)
 			} else {
@@ -209,6 +231,17 @@ func (p *investigationPeer) run(ctx context.Context, s *investigationSpec) (resu
 		MaxSteps: s.MaxSteps, ContextLimit: s.ContextLimit, MaxLLMAttempts: s.Attempts,
 		Headless: s.Headless, DenyInsteadOfPrompt: s.Deny, DoomLoopThreshold: s.Doom,
 		TraceRequests: s.Trace,
+		ReceiveSteering: func(finishing bool, deliver func(string) bool) {
+			if finishing {
+				p.takeSteers()
+				return
+			}
+			for _, text := range p.takeSteers() {
+				if !deliver(text) {
+					return
+				}
+			}
+		},
 		OnEvent: func(e Event) {
 			switch e.Kind {
 			case EventStepUsage, EventLLMRequest, EventApproval, EventApprovalReview:

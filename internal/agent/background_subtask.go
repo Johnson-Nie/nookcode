@@ -4,7 +4,9 @@ import (
 	"cmp"
 	"context"
 	"slices"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"nook/internal/llm"
@@ -13,20 +15,26 @@ import (
 )
 
 // The two background slots are independent of the existing foreground call.
-const maxBackgroundSubtasks = 2
+const (
+	maxBackgroundSubtasks = 2
+	subtaskSteerQueueSize = 16
+)
 
 type SubtaskStatus struct {
-	InvocationID string `json:"invocation_id"`
-	ToolCallID   string `json:"tool_call_id"`
-	Transcript   string `json:"transcript"`
-	Background   bool   `json:"background"`
-	Status       string `json:"status"`
+	InvocationID   string    `json:"invocation_id"`
+	ToolCallID     string    `json:"tool_call_id"`
+	Transcript     string    `json:"transcript"`
+	Background     bool      `json:"background"`
+	Status         string    `json:"status"`
+	LastActivityAt time.Time `json:"last_activity_at,omitzero"`
 }
 
 type liveSubtask struct {
 	SubtaskStatus
-	ctx    context.Context
-	cancel context.CancelFunc
+	ctx          context.Context
+	cancel       context.CancelFunc
+	steerCh      chan string
+	lastActivity atomic.Int64
 }
 
 type activeSubtasks struct {
@@ -48,8 +56,36 @@ func (s *activeSubtasks) start(parent context.Context, status SubtaskStatus, dea
 		ctx, cancel = context.WithDeadline(parent, deadline)
 	}
 	status.Status = "running"
-	s.byID[status.InvocationID] = &liveSubtask{status, ctx, cancel}
+	child := &liveSubtask{
+		SubtaskStatus: status,
+		ctx:           ctx,
+		cancel:        cancel,
+		steerCh:       make(chan string, subtaskSteerQueueSize),
+	}
+	child.lastActivity.Store(time.Now().UnixNano())
+	s.byID[status.InvocationID] = child
 	return ctx
+}
+
+func (s *activeSubtasks) touch(id string) {
+	if id == "" {
+		return
+	}
+	s.mu.Lock()
+	child := s.byID[id]
+	s.mu.Unlock()
+	if child != nil {
+		child.lastActivity.Store(time.Now().UnixNano())
+	}
+}
+
+func (s *activeSubtasks) steerChannel(id string) <-chan string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if child := s.byID[id]; child != nil {
+		return child.steerCh
+	}
+	return nil
 }
 
 // finish and CancelSubtask choose the winner of a cancellation/result race
@@ -86,13 +122,41 @@ func (c *Config) CancelSubtask(id string) bool {
 	return true
 }
 
+// SteerSubtask queues a follow-up message for a running investigation without
+// cancelling its current step. Returns false if the subtask is unknown,
+// already finishing/cancelled, empty, or its steer queue is full.
+func (c *Config) SteerSubtask(id, text string) bool {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return false
+	}
+	s := &c.activeSubtasks
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	child := s.byID[id]
+	if child == nil || child.cancel == nil || child.ctx.Err() != nil || child.steerCh == nil {
+		return false
+	}
+	select {
+	case child.steerCh <- text:
+		child.lastActivity.Store(time.Now().UnixNano())
+		return true
+	default:
+		return false
+	}
+}
+
 func (c *Config) Subtasks() []SubtaskStatus {
 	s := &c.activeSubtasks
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := make([]SubtaskStatus, 0, len(s.byID))
 	for _, child := range s.byID {
-		out = append(out, child.SubtaskStatus)
+		st := child.SubtaskStatus
+		if ns := child.lastActivity.Load(); ns > 0 {
+			st.LastActivityAt = time.Unix(0, ns).UTC()
+		}
+		out = append(out, st)
 	}
 	slices.SortFunc(out, func(a, b SubtaskStatus) int { return cmp.Compare(a.InvocationID, b.InvocationID) })
 	return out

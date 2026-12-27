@@ -270,6 +270,12 @@ func (s *Server) handleLine(line string) {
 			return
 		}
 		s.respond(req, cancelSubResponse{Cancelled: s.app.Cfg.CancelSubtask(req.InvocationID)}, nil)
+	case "steer_subtask":
+		if req.InvocationID == "" || strings.TrimSpace(req.Message) == "" {
+			s.respond(req, nil, fmt.Errorf("steer_subtask requires invocation_id and message"))
+			return
+		}
+		s.respond(req, steerSubResponse{Steered: s.app.Cfg.SteerSubtask(req.InvocationID, req.Message)}, nil)
 	case "get_state", "status", "help", "usage", "jobs", "todos", "list_sessions", "search_sessions", "list_trash", "list_plugins", "list_models", "list_skills", "history":
 		s.handleQuery(req)
 	case "prompt":
