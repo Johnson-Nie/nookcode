@@ -201,7 +201,6 @@ func TestInvestigationModelInheritedRejectionStaysError(t *testing.T) {
 			investigation := ""
 			if background {
 				args = `{"task":"find the fixture","context":"","background":true}`
-				investigation = "reader-small"
 			}
 			srv, calls := scriptedServer(t, func(i int, req scriptedRequest) (int, string) {
 				if strings.Contains(req.body, "read-only investigation") {

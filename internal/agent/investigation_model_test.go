@@ -318,12 +318,13 @@ func TestInvestigationModelStaysOnParentProvider(t *testing.T) {
 	}
 }
 
-func TestInvestigationModelLeavesBackgroundOnParent(t *testing.T) {
+func TestInvestigationModelAppliesToBackground(t *testing.T) {
 	for _, tc := range []struct {
-		name, models, investigation string
+		name, models, investigation, wantModel string
+		wantUnavailable                        bool
 	}{
-		{name: "configured model", models: invModelsPairJSON, investigation: "reader-small"},
-		{name: "unknown model", models: invParentModelJSON, investigation: "missing-model"},
+		{name: "configured model", models: invModelsPairJSON, investigation: "reader-small", wantModel: "reader-small"},
+		{name: "unknown model", models: invParentModelJSON, investigation: "missing-model", wantUnavailable: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv, calls := scriptedServer(t, func(i int, req scriptedRequest) (int, string) {
@@ -346,15 +347,18 @@ func TestInvestigationModelLeavesBackgroundOnParent(t *testing.T) {
 			}
 			var child int
 			for _, call := range *calls {
-				if call.model == "reader-small" || call.model == "missing-model" {
-					t.Fatalf("background contacted %s", call.model)
-				}
 				if strings.Contains(call.body, "read-only investigation") {
 					child++
-					if call.model != "reasoner" {
-						t.Fatalf("background model = %s", call.model)
+					if call.model != tc.wantModel {
+						t.Fatalf("background model = %s, want %s", call.model, tc.wantModel)
 					}
 				}
+			}
+			if tc.wantUnavailable {
+				if child != 0 {
+					t.Fatalf("expected no child request for unavailable model, got %d", child)
+				}
+				return
 			}
 			if child != 1 {
 				t.Fatalf("child requests=%d calls=%d", child, len(*calls))

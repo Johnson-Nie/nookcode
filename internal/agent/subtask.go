@@ -234,16 +234,10 @@ func (c *Config) delegate(ctx context.Context, inv llm.ToolInvocation, intent ap
 			return res, nil, false, errors.Join(err, store.Close()), fmt.Errorf("save subtask input: %w", err)
 		}
 	}
-	// investigationModel applies only to foreground read-only calls. Background
-	// and writable coding subagents inherit the parent's full model.
-	choice := investigationChoice{inherit: true}
-	if !args.Background && !args.Writable {
-		var resolveErr error
-		choice, resolveErr = c.resolveInvestigation()
-		if resolveErr != nil || choice.reason != "" {
-			res, stop, toolErr := c.finishUnavailable(ctx, store, inv, choice, resolveErr)
-			return res, nil, false, stop, toolErr
-		}
+	choice, resolveErr := c.resolveInvestigation()
+	if resolveErr != nil || choice.reason != "" {
+		res, stop, toolErr := c.finishUnavailable(ctx, store, inv, choice, resolveErr)
+		return res, nil, false, stop, toolErr
 	}
 	spec, specErr := c.investigationSpec(store, inv, history, intent, wt)
 	model := c
