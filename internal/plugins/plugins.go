@@ -155,6 +155,8 @@ type Info struct {
 	Version     string
 	Description string
 	Tools       []string // surviving tools in registration order
+	Commands    []string // surviving slash commands in registration order
+	Hooks       []string // registered hook event names, sorted
 	State       string   // "loaded", "disabled" or "skipped"
 	Reason      string   // why disabled or skipped ("" when loaded)
 }
@@ -288,6 +290,17 @@ func Discover(ctx context.Context, root string, disabled []string, trusted bool)
 			if reg.byTool[t.Name] == t {
 				info.Tools = append(info.Tools, t.Name)
 			}
+		}
+		for _, c := range p.commands {
+			if reg.byCommand[c.Name] == c {
+				info.Commands = append(info.Commands, c.Name)
+			}
+		}
+		if len(p.hookSet) > 0 {
+			for ev := range p.hookSet {
+				info.Hooks = append(info.Hooks, ev)
+			}
+			sort.Strings(info.Hooks)
 		}
 		reg.infos = append(reg.infos, info)
 	}

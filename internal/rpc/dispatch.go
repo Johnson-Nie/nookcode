@@ -279,6 +279,7 @@ func (s *Server) pluginsList() []pluginRow {
 		list = append(list, pluginRow{
 			Name: info.Name, Version: info.Version,
 			Description: info.Description, Tools: info.Tools,
+			Commands: info.Commands, Hooks: info.Hooks,
 			State: info.State, Error: info.Reason,
 		})
 	}

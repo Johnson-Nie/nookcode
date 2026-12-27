@@ -310,6 +310,12 @@ func (r *Runner) printPlugins() {
 		if len(info.Tools) > 0 {
 			parts = append(parts, "tools: "+strings.Join(info.Tools, ", "))
 		}
+		if len(info.Commands) > 0 {
+			parts = append(parts, "commands: "+strings.Join(info.Commands, ", "))
+		}
+		if len(info.Hooks) > 0 {
+			parts = append(parts, "hooks: "+strings.Join(info.Hooks, ", "))
+		}
 		if info.Reason != "" {
 			parts = append(parts, "("+info.Reason+")")
 		}
