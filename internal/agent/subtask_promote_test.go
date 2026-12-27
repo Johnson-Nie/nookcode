@@ -143,8 +143,8 @@ func TestPromoteRefusedWhenAlreadyFinished(t *testing.T) {
 
 func TestProviderRelaySlotsSeparateCaps(t *testing.T) {
 	var slots providerRelaySlots
-	fg := slots.slots(false)
-	bg := slots.slots(true)
+	fg := slots.slots(false, 0)
+	bg := slots.slots(true, 0)
 	if fg == bg {
 		t.Fatal("expected foreground and background relays to use separate slot pools")
 	}

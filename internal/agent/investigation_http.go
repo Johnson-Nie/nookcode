@@ -15,17 +15,20 @@ import (
 var errChildTransportLimit = errors.New("configured provider transport calls are still running")
 
 // The parent loop owns these slot pools across turns and session switches.
-// Background calls are strictly capped at maxBackgroundSubtasks (2) so they
-// cannot consume the foreground slot (1); total capacity remains 3.
+// Background calls use their own capped pool so they cannot consume the
+// foreground slot (1).
 type providerRelaySlots struct {
 	foreground chan struct{}
 	background chan struct{}
 }
 
-func (s *providerRelaySlots) slots(background bool) chan struct{} {
+func (s *providerRelaySlots) slots(background bool, bgLimit int) chan struct{} {
 	if background {
+		if bgLimit <= 0 {
+			bgLimit = maxBackgroundSubtasks
+		}
 		if s.background == nil {
-			s.background = make(chan struct{}, maxBackgroundSubtasks)
+			s.background = make(chan struct{}, bgLimit)
 		}
 		return s.background
 	}

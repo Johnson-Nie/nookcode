@@ -279,7 +279,7 @@ func (c *Config) delegate(ctx context.Context, inv llm.ToolInvocation, intent ap
 func (d *delegation) start(background bool) {
 	inv := d.inv
 	if d.spec != nil && d.spec.HTTPTimeout != nil {
-		d.posts = d.parent.providerRelays.slots(background)
+		d.posts = d.parent.providerRelays.slots(background, d.parent.backgroundLimit())
 	}
 	deadline := time.Time{}
 	if parentDeadline, ok := d.ctx.Deadline(); ok {
