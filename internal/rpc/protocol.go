@@ -394,6 +394,7 @@ type pluginRow struct {
 	Name        string   `json:"name"`
 	Version     string   `json:"version"`
 	Description string   `json:"description"`
+	Scope       string   `json:"scope,omitempty"`
 	Tools       []string `json:"tools"`
 	Commands    []string `json:"commands,omitempty"`
 	Hooks       []string `json:"hooks,omitempty"`

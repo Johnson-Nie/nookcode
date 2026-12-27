@@ -303,6 +303,9 @@ func (r *Runner) printPlugins() {
 		if info.Version != "" {
 			parts = append(parts, info.Version)
 		}
+		if info.Scope != "" {
+			parts = append(parts, "["+info.Scope+"]")
+		}
 		parts = append(parts, "["+info.State+"]")
 		if info.Description != "" {
 			parts = append(parts, info.Description)

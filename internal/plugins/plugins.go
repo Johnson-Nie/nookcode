@@ -154,11 +154,21 @@ type Info struct {
 	Name        string
 	Version     string
 	Description string
+	Scope       string   // "project" or "global"
 	Tools       []string // surviving tools in registration order
 	Commands    []string // surviving slash commands in registration order
 	Hooks       []string // registered hook event names, sorted
 	State       string   // "loaded", "disabled" or "skipped"
 	Reason      string   // why disabled or skipped ("" when loaded)
+}
+
+// GlobalDir returns ~/.nook/plugins, or "" if the user home directory cannot be resolved.
+func GlobalDir() string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".nook", "plugins")
 }
 
 // Dir returns the plugins directory Load read.
@@ -230,81 +240,108 @@ func Discover(ctx context.Context, root string, disabled []string, trusted bool)
 	reg := &Registry{dir: dir, byTool: map[string]*Tool{}, byCommand: map[string]*Command{}}
 	v := os.Getenv("NOOK_PLUGINS")
 	loadingOff := v == "0" || strings.EqualFold(v, "false")
-	entries, err := readStartupDir(ctx, dir)
-	if err != nil {
-		if os.IsNotExist(err) || ((!trusted || loadingOff) && ctx.Err() == nil) {
-			return reg, nil
-		}
-		return reg, []error{fmt.Errorf("read plugins dir %s: %w", dir, err)}
-	}
 	disabledSet := map[string]bool{}
 	for _, d := range disabled {
 		disabledSet[d] = true
 	}
+	type pluginSource struct {
+		dir     string
+		scope   string
+		trusted bool
+	}
+	sources := []pluginSource{{dir: dir, scope: "project", trusted: trusted}}
+	if gdir := GlobalDir(); gdir != "" && filepath.Clean(gdir) != filepath.Clean(dir) {
+		sources = append(sources, pluginSource{dir: gdir, scope: "global", trusted: true})
+	}
 	var errs []error
 	seen := map[string]bool{}
-	for _, en := range entries {
-		if !en.IsDir() {
+	anyTrusted := false
+	for _, src := range sources {
+		if src.trusted {
+			anyTrusted = true
+		}
+		if src.scope == "global" && ctx.Err() != nil {
 			continue
 		}
-		name := en.Name()
-		if !trusted {
-			reg.infos = append(reg.infos, Info{Name: name, State: "disabled", Reason: "workspace is untrusted"})
-			continue
-		}
-		seen[name] = true
-		isDisabled := loadingOff || disabledSet[name]
-		result := loadInitial(ctx, filepath.Join(dir, name), isDisabled)
-		if isDisabled {
-			reason := ""
-			if loadingOff {
-				reason = "plugin loading disabled (NOOK_PLUGINS=0)"
-			}
-			reg.infos = append(reg.infos, result.manifest.info(name, "disabled", reason))
-			continue
-		}
-		if result.err != nil {
-			errs = append(errs, fmt.Errorf("plugin %s: %w", name, result.err))
-			reg.infos = append(reg.infos, result.manifest.info(name, "skipped", result.err.Error()))
-			continue
-		}
-		p := result.plugin
-		p.registry = reg
-		for _, t := range p.tools {
-			if _, ok := reg.byTool[t.Name]; ok {
-				errs = append(errs, fmt.Errorf("plugin %s: tool %q is already registered by another plugin, skipped", p.Name, t.Name))
+		entries, err := readStartupDir(ctx, src.dir)
+		if err != nil {
+			if os.IsNotExist(err) || ((!src.trusted || loadingOff) && ctx.Err() == nil) {
 				continue
 			}
-			reg.byTool[t.Name] = t
+			errs = append(errs, fmt.Errorf("read plugins dir %s: %w", src.dir, err))
+			continue
 		}
-		for _, c := range p.commands {
-			if _, ok := reg.byCommand[c.Name]; ok {
-				errs = append(errs, fmt.Errorf("plugin %s: command %q is already registered by another plugin, skipped", p.Name, c.Name))
+		for _, en := range entries {
+			if !en.IsDir() {
 				continue
 			}
-			reg.byCommand[c.Name] = c
-		}
-		reg.plugins = append(reg.plugins, p)
-		info := result.manifest.info(name, "loaded", "")
-		for _, t := range p.tools {
-			if reg.byTool[t.Name] == t {
-				info.Tools = append(info.Tools, t.Name)
+			name := en.Name()
+			if seen[name] {
+				continue
 			}
-		}
-		for _, c := range p.commands {
-			if reg.byCommand[c.Name] == c {
-				info.Commands = append(info.Commands, c.Name)
+			seen[name] = true
+			if !src.trusted {
+				reg.infos = append(reg.infos, Info{Name: name, Scope: src.scope, State: "disabled", Reason: "workspace is untrusted"})
+				continue
 			}
-		}
-		if len(p.hookSet) > 0 {
-			for ev := range p.hookSet {
-				info.Hooks = append(info.Hooks, ev)
+			isDisabled := loadingOff || disabledSet[name]
+			result := loadInitial(ctx, filepath.Join(src.dir, name), isDisabled)
+			if isDisabled {
+				reason := ""
+				if loadingOff {
+					reason = "plugin loading disabled (NOOK_PLUGINS=0)"
+				}
+				info := result.manifest.info(name, "disabled", reason)
+				info.Scope = src.scope
+				reg.infos = append(reg.infos, info)
+				continue
 			}
-			sort.Strings(info.Hooks)
+			if result.err != nil {
+				errs = append(errs, fmt.Errorf("plugin %s: %w", name, result.err))
+				info := result.manifest.info(name, "skipped", result.err.Error())
+				info.Scope = src.scope
+				reg.infos = append(reg.infos, info)
+				continue
+			}
+			p := result.plugin
+			p.registry = reg
+			for _, t := range p.tools {
+				if _, ok := reg.byTool[t.Name]; ok {
+					errs = append(errs, fmt.Errorf("plugin %s: tool %q is already registered by another plugin, skipped", p.Name, t.Name))
+					continue
+				}
+				reg.byTool[t.Name] = t
+			}
+			for _, c := range p.commands {
+				if _, ok := reg.byCommand[c.Name]; ok {
+					errs = append(errs, fmt.Errorf("plugin %s: command %q is already registered by another plugin, skipped", p.Name, c.Name))
+					continue
+				}
+				reg.byCommand[c.Name] = c
+			}
+			reg.plugins = append(reg.plugins, p)
+			info := result.manifest.info(name, "loaded", "")
+			info.Scope = src.scope
+			for _, t := range p.tools {
+				if reg.byTool[t.Name] == t {
+					info.Tools = append(info.Tools, t.Name)
+				}
+			}
+			for _, c := range p.commands {
+				if reg.byCommand[c.Name] == c {
+					info.Commands = append(info.Commands, c.Name)
+				}
+			}
+			if len(p.hookSet) > 0 {
+				for ev := range p.hookSet {
+					info.Hooks = append(info.Hooks, ev)
+				}
+				sort.Strings(info.Hooks)
+			}
+			reg.infos = append(reg.infos, info)
 		}
-		reg.infos = append(reg.infos, info)
 	}
-	if !trusted || loadingOff {
+	if !anyTrusted || loadingOff {
 		return reg, errs
 	}
 	for _, d := range disabled {

@@ -278,8 +278,8 @@ func (s *Server) pluginsList() []pluginRow {
 	for _, info := range infos {
 		list = append(list, pluginRow{
 			Name: info.Name, Version: info.Version,
-			Description: info.Description, Tools: info.Tools,
-			Commands: info.Commands, Hooks: info.Hooks,
+			Description: info.Description, Scope: info.Scope,
+			Tools: info.Tools, Commands: info.Commands, Hooks: info.Hooks,
 			State: info.State, Error: info.Reason,
 		})
 	}
