@@ -228,6 +228,13 @@ func resolveMaxFailedFixAttempts(cfgVal *int) int {
 	return *cfgVal
 }
 
+func resolveMaxBackgroundSubtasks(cfgVal *int) int {
+	if cfgVal == nil || *cfgVal <= 0 {
+		return 0
+	}
+	return *cfgVal
+}
+
 func parseEnvInt(envName string) (int, bool) {
 	v := strings.TrimSpace(os.Getenv(envName))
 	if v == "" {
