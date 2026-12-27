@@ -12,7 +12,7 @@ nookcode --rpc -root /path/to/project -mode ask-for-approval
 ```
 
 The first line on stdout is a `ready` event:
-`{"type":"ready","protocol":1,"session":"<id>","model":"...","api":"chat","mode":"suggest","root":"...","max_steps":50,"resumed":false,"messages":0,"replay_log":"ok"}` (`max_steps` is the effective per-turn step limit: `50` by default, positive override `N`, or `0` when unlimited; when resumed with recovered background jobs, `ready`, `resume_session`, and `steal_session` may also include `resumed_message` and `recovered_jobs`; when other unsupervised sessions in the same workspace have live background jobs, `ready` and `jobs` also include `orphaned_jobs` and `orphaned_jobs_notice`). `replay_log` is `ok`, `capped`, or `failed`.
+`{"type":"ready","protocol":1,"session":"<id>","model":"...","api":"chat","mode":"suggest","root":"...","max_steps":50,"resumed":false,"messages":0,"replay_log":"ok"}` (`max_steps` is the effective per-turn step limit: `50` by default, positive override `N`, or `0` when unlimited). `replay_log` is `ok`, `capped`, or `failed`.
 
 All responses and events carry a strictly increasing `sequence` for the
 connection. Events carry `connection_id` and, when applicable, `session`,
