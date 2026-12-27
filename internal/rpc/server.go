@@ -170,6 +170,7 @@ func (s *Server) run() error {
 	s.app.Cfg.ConfirmContinuation = s.confirmContinuation
 	s.app.Cfg.AskQuestion = s.askQuestion
 	s.app.Cfg.ReceiveSteering = s.receiveSteering
+	s.app.Cfg.HasPendingSteering = s.hasPendingSteering
 	s.runner.OnCompact = func(messages, summaryTokens int) {
 		ev := Event{Type: "compacted", Messages: messages, SummaryTokens: summaryTokens}
 		if s.app != nil && s.app.Cfg != nil && s.app.Cfg.LastCompactStats != nil {

@@ -52,6 +52,7 @@ type toolExecOutcome struct {
 	humanAnswer       *string
 	subtaskPersistErr error
 	background        *delegation
+	promoted          bool
 	err               error
 }
 

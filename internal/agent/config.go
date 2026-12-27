@@ -80,6 +80,9 @@ type Config struct {
 	// ReceiveSteering delivers user follow-ups at model or tool boundaries.
 	// When finishing is true and nothing is delivered, it closes intake.
 	ReceiveSteering func(finishing bool, deliver func(string) bool)
+	// HasPendingSteering reports whether a steering message is queued without
+	// consuming it, allowing foreground delegate calls to promote to background.
+	HasPendingSteering func() bool
 	// TraceRequests emits content-free request diagnostics and audits each attempt.
 	TraceRequests bool
 	Ask           func(ApprovalRequest) (bool, error) // nil = use stdin prompt

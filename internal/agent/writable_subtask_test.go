@@ -199,7 +199,7 @@ func TestWritableDelegateApprovalAndPlanMode(t *testing.T) {
 	// In plan mode with immutable Tools on the wire, writable delegation must still be rejected.
 	c.ToolMode = ToolModePlan
 	openSubtaskTestSession(t, c)
-	_, _, _, err := c.delegate(context.Background(), llm.ToolInvocation{
+	_, _, _, _, err := c.delegate(context.Background(), llm.ToolInvocation{
 		ID:        "inv-plan-mode",
 		ToolName:  tools.DelegateTool,
 		Arguments: `{"task":"edit","context":"","writable":true}`,
@@ -211,7 +211,7 @@ func TestWritableDelegateApprovalAndPlanMode(t *testing.T) {
 	// Also when a caller explicitly filters Tools to read-only.
 	c.ToolMode = ToolModeDefault
 	c.Tools = ToolsForMode(ToolModePlan, ToolDefs())
-	_, _, _, err = c.delegate(context.Background(), llm.ToolInvocation{
+	_, _, _, _, err = c.delegate(context.Background(), llm.ToolInvocation{
 		ID:        "inv-plan",
 		ToolName:  tools.DelegateTool,
 		Arguments: `{"task":"edit","context":"","writable":true}`,

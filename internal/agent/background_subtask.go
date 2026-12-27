@@ -88,6 +88,17 @@ func (s *activeSubtasks) steerChannel(id string) <-chan string {
 	return nil
 }
 
+func (s *activeSubtasks) markBackground(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	child := s.byID[id]
+	if child == nil || child.cancel == nil || child.ctx.Err() != nil {
+		return false
+	}
+	child.Background = true
+	return true
+}
+
 // finish and CancelSubtask choose the winner of a cancellation/result race
 // under the same lock. Keep the ID visible until its receipt is published.
 func (s *activeSubtasks) finish(id string) error {
@@ -178,6 +189,13 @@ type backgroundSubtasks struct {
 	usage   llm.Usage
 }
 
+func (c *Config) backgroundPending() int {
+	if c.background == nil {
+		return 0
+	}
+	return c.background.pending
+}
+
 func (c *Config) startBackground(d *delegation) {
 	if c.background == nil {
 		c.background = &backgroundSubtasks{done: make(chan subtaskCompletion, maxBackgroundSubtasks)}
@@ -186,6 +204,31 @@ func (c *Config) startBackground(d *delegation) {
 	b.pending++
 	d.start(true)
 	go func() { b.done <- d.run() }()
+}
+
+// promoteRunningSubtask transfers an already-running foreground delegation to
+// the background lane so the parent turn can handle pending steering without
+// cancelling or blocking behind it. Returns false when the background slots
+// are full or the child is already finishing/cancelled.
+func (c *Config) promoteRunningSubtask(d *delegation, doneCh <-chan subtaskCompletion) bool {
+	if c.backgroundPending() >= maxBackgroundSubtasks {
+		return false
+	}
+	if !c.activeSubtasks.markBackground(d.inv.ID) {
+		return false
+	}
+	if c.background == nil {
+		c.background = &backgroundSubtasks{done: make(chan subtaskCompletion, maxBackgroundSubtasks)}
+	}
+	b := c.background
+	b.pending++
+	go func() { b.done <- <-doneCh }()
+	c.emit(Event{
+		Kind:        EventNotice,
+		NoticeLevel: "info",
+		Text:        "Foreground subtask " + d.inv.ID + " promoted to background to handle pending steering.",
+	})
+	return true
 }
 
 func (c *Config) deliverSubtask(msgs []llm.Message, done subtaskCompletion) []llm.Message {

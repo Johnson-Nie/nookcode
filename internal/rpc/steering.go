@@ -226,6 +226,12 @@ func (s *Server) receiveSteering(finishing bool, deliver func(string) bool) {
 	}
 }
 
+func (s *Server) hasPendingSteering() bool {
+	s.workMu.Lock()
+	defer s.workMu.Unlock()
+	return len(s.steeringQueue) > 0
+}
+
 func (s *Server) closeSteering() {
 	s.workMu.Lock()
 	s.steeringTurn = ""

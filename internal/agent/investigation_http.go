@@ -14,19 +14,17 @@ import (
 
 var errChildTransportLimit = errors.New("configured provider transport calls are still running")
 
-// The parent loop owns these channels across turns and session switches.
-// Calls that outlive a cancelled worker retain their slot until they return.
-type providerRelaySlots struct{ foreground, background chan struct{} }
+// The parent loop owns this shared slot pool across turns and session switches.
+// Total capacity matches 1 foreground + maxBackgroundSubtasks (2). Sharing the
+// pool lets a promoted foreground child keep its slot while a subsequent
+// foreground delegate runs, without exceeding the total cap of 3.
+type providerRelaySlots struct{ pool chan struct{} }
 
-func (s *providerRelaySlots) slots(background bool) chan struct{} {
-	if s.foreground == nil {
-		s.foreground = make(chan struct{}, 1)
-		s.background = make(chan struct{}, maxBackgroundSubtasks)
+func (s *providerRelaySlots) slots(_ bool) chan struct{} {
+	if s.pool == nil {
+		s.pool = make(chan struct{}, 1+maxBackgroundSubtasks)
 	}
-	if background {
-		return s.background
-	}
-	return s.foreground
+	return s.pool
 }
 
 // Reserve before creating a pending usage marker. A previous stream gets

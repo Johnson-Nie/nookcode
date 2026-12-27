@@ -151,9 +151,40 @@ func isWritableDelegateArgs(argsJSON string) bool {
 	return json.Unmarshal([]byte(argsJSON), &args) == nil && args.Writable
 }
 
-func (c *Config) delegate(ctx context.Context, inv llm.ToolInvocation, intent approvalIntent, total *llm.Usage) (res tools.ToolResult, background *delegation, stopParent, toolErr error) {
+var foregroundSteerPoll = 250 * time.Millisecond
+
+func (c *Config) waitForeground(ctx context.Context, d *delegation) (subtaskCompletion, bool) {
+	doneCh := make(chan subtaskCompletion, 1)
+	go func() { doneCh <- d.run() }()
+	if c.HasPendingSteering == nil {
+		return <-doneCh, false
+	}
+	tick := time.NewTicker(foregroundSteerPoll)
+	defer tick.Stop()
+	for {
+		select {
+		case done := <-doneCh:
+			return done, false
+		case <-tick.C:
+			if ctx.Err() != nil || !c.HasPendingSteering() {
+				continue
+			}
+			// Prefer settling directly if the child already finished.
+			select {
+			case done := <-doneCh:
+				return done, false
+			default:
+			}
+			if c.promoteRunningSubtask(d, doneCh) {
+				return subtaskCompletion{}, true
+			}
+		}
+	}
+}
+
+func (c *Config) delegate(ctx context.Context, inv llm.ToolInvocation, intent approvalIntent, total *llm.Usage) (res tools.ToolResult, background *delegation, promoted bool, stopParent, toolErr error) {
 	if c.Session == nil || c.Exec == nil {
-		return res, nil, nil, errors.New("delegation requires a workspace and a parent session")
+		return res, nil, false, nil, errors.New("delegation requires a workspace and a parent session")
 	}
 	var args struct {
 		Task         string `json:"task"`
@@ -163,23 +194,23 @@ func (c *Config) delegate(ctx context.Context, inv llm.ToolInvocation, intent ap
 		KeepWorktree bool   `json:"keep_worktree"`
 	}
 	if err := json.Unmarshal([]byte(inv.Arguments), &args); err != nil {
-		return res, nil, nil, err
+		return res, nil, false, nil, err
 	}
 	if args.KeepWorktree && !args.Writable {
-		return res, nil, nil, errors.New("keep_worktree requires writable=true")
+		return res, nil, false, nil, errors.New("keep_worktree requires writable=true")
 	}
 	if args.Writable && (c.ActiveToolMode() == ToolModePlan || (!toolOffered(c.Tools, "write") && !toolOffered(c.Tools, "edit") && !toolOffered(c.Tools, "bash"))) {
-		return res, nil, nil, errors.New("writable delegation is not available in read-only mode")
+		return res, nil, false, nil, errors.New("writable delegation is not available in read-only mode")
 	}
 	if args.Background && c.background != nil && c.background.pending >= maxBackgroundSubtasks {
-		return res, nil, nil, fmt.Errorf("all %d background investigation slots are occupied", maxBackgroundSubtasks)
+		return res, nil, false, nil, fmt.Errorf("all %d background investigation slots are occupied", maxBackgroundSubtasks)
 	}
 	var wt *worktreeHandle
 	if args.Writable {
 		var err error
 		wt, err = createWorktree(ctx, c.Exec.Root, args.KeepWorktree)
 		if err != nil {
-			return res, nil, nil, err
+			return res, nil, false, nil, err
 		}
 	}
 	cleanupOnEarlyExit := true
@@ -192,7 +223,7 @@ func (c *Config) delegate(ctx context.Context, inv llm.ToolInvocation, intent ap
 	store, err := c.Session.NewSubtask()
 	if err != nil {
 		err = fmt.Errorf("create subtask transcript: %w", err)
-		return res, nil, err, err
+		return res, nil, false, err, err
 	}
 	history := []llm.Message{{Role: "user", Kind: "task", Content: args.Task}}
 	if args.Context != "" {
@@ -200,7 +231,7 @@ func (c *Config) delegate(ctx context.Context, inv llm.ToolInvocation, intent ap
 	}
 	for _, m := range history {
 		if err := store.Append(m); err != nil {
-			return res, nil, errors.Join(err, store.Close()), fmt.Errorf("save subtask input: %w", err)
+			return res, nil, false, errors.Join(err, store.Close()), fmt.Errorf("save subtask input: %w", err)
 		}
 	}
 	// investigationModel applies only to foreground read-only calls. Background
@@ -211,7 +242,7 @@ func (c *Config) delegate(ctx context.Context, inv llm.ToolInvocation, intent ap
 		choice, resolveErr = c.resolveInvestigation()
 		if resolveErr != nil || choice.reason != "" {
 			res, stop, toolErr := c.finishUnavailable(ctx, store, inv, choice, resolveErr)
-			return res, nil, stop, toolErr
+			return res, nil, false, stop, toolErr
 		}
 	}
 	spec, specErr := c.investigationSpec(store, inv, history, intent, wt)
@@ -223,22 +254,26 @@ func (c *Config) delegate(ctx context.Context, inv llm.ToolInvocation, intent ap
 	if args.Background {
 		cleanupOnEarlyExit = false
 		report := session.SubtaskResult{Status: "running", InvocationID: inv.ID, Transcript: store.Path}
-		return tools.ToolResult{Status: tools.ResultBackground, Text: report.Text(), OutputFile: store.Path}, d, nil, nil
+		return tools.ToolResult{Status: tools.ResultBackground, Text: report.Text(), OutputFile: store.Path}, d, false, nil, nil
 	}
 	if err := c.Session.RecordSubtaskStart(inv, store.Path); err != nil {
-		return res, nil, errors.Join(err, store.Close()), fmt.Errorf("save subtask reference: %w", err)
+		return res, nil, false, errors.Join(err, store.Close()), fmt.Errorf("save subtask reference: %w", err)
 	}
 	cleanupOnEarlyExit = false
 	d.start(false)
-	done := d.run()
+	done, wasPromoted := c.waitForeground(ctx, d)
+	if wasPromoted {
+		report := session.SubtaskResult{Status: "running", InvocationID: inv.ID, Transcript: store.Path}
+		return tools.ToolResult{Status: tools.ResultBackground, Text: report.Text(), OutputFile: store.Path}, nil, true, nil, nil
+	}
 	c.activeSubtasks.remove(inv.ID)
 	c.addObservedUsage(total, done.usage)
 	report := done.report
 	if !done.finalized {
 		c.noteStorageErr(done.err)
-		return tools.ToolResult{OutputFile: report.Transcript}, nil, done.err, done.err
+		return tools.ToolResult{OutputFile: report.Transcript}, nil, false, done.err, done.err
 	}
-	return tools.ToolResult{Text: report.Text(), OutputFile: report.Transcript, Truncated: report.Truncated}, nil, done.err, nil
+	return tools.ToolResult{Text: report.Text(), OutputFile: report.Transcript, Truncated: report.Truncated}, nil, false, done.err, nil
 }
 
 func (d *delegation) start(background bool) {

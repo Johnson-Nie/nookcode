@@ -81,7 +81,7 @@ func (t *taskRun) dispatchTool(toolCtx context.Context, tc *llm.ToolCall, argsJS
 	case tools.ToolSearchTool:
 		o.res, o.err = t.c.searchDeferredTools(argsJSON)
 	case tools.DelegateTool:
-		o.res, o.background, o.subtaskPersistErr, o.err = t.c.delegate(toolCtx, inv, t.reviewIntent, &t.total)
+		o.res, o.background, o.promoted, o.subtaskPersistErr, o.err = t.c.delegate(toolCtx, inv, t.reviewIntent, &t.total)
 	case "ask_user":
 		o.res.Text, o.humanAnswer, o.err = t.c.askUser(t.ctx, argsJSON)
 		if errors.Is(o.err, ErrApprovalDetached) || t.ctx.Err() != nil {
@@ -206,7 +206,7 @@ func (t *taskRun) recordToolOutcome(tc *llm.ToolCall, argsJSON, guardArgs, callK
 		deliveries = t.c.stoppedJobDeliveries()
 	}
 	result := llm.Message{Role: "tool", Content: obs, ToolCallID: tc.ID, InvocationID: inv.ID, ToolError: err != nil, Observation: observation}
-	if o.background != nil {
+	if o.background != nil || o.promoted {
 		result.Kind = session.SubtaskStartedKind
 	} else if childReceipt {
 		result.Kind = session.SubtaskResultKind
