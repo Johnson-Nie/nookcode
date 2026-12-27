@@ -81,6 +81,16 @@ go vet ./...
 go test ./...
 ```
 
+### Release
+
+Use [scripts/release.sh](scripts/release.sh) to create an annotated `vX.Y.Z` Git tag from the latest semver tag (requires a clean working tree). Pushing the tag triggers the GitHub Actions workflow to build archives and publish a GitHub Release.
+
+```bash
+./scripts/release.sh patch         # e.g. v0.0.21 -> v0.0.22
+./scripts/release.sh minor --push  # bump minor and push tag to trigger release
+./scripts/release.sh v0.0.25 --dry-run
+```
+
 ### Release archives
 
 ```bash
