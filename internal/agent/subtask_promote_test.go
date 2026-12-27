@@ -141,25 +141,28 @@ func TestPromoteRefusedWhenAlreadyFinished(t *testing.T) {
 	}
 }
 
-func TestProviderRelaySlotsSharedPool(t *testing.T) {
+func TestProviderRelaySlotsSeparateCaps(t *testing.T) {
 	var slots providerRelaySlots
 	fg := slots.slots(false)
 	bg := slots.slots(true)
-	if fg != bg {
-		t.Fatal("expected foreground and background relays to share one slot pool")
+	if fg == bg {
+		t.Fatal("expected foreground and background relays to use separate slot pools")
 	}
-	if cap(fg) != 1+maxBackgroundSubtasks {
-		t.Fatalf("pool capacity = %d, want %d", cap(fg), 1+maxBackgroundSubtasks)
+	if cap(fg) != 1 {
+		t.Fatalf("foreground pool capacity = %d, want 1", cap(fg))
 	}
-	for range cap(fg) {
-		fg <- struct{}{}
+	if cap(bg) != maxBackgroundSubtasks {
+		t.Fatalf("background pool capacity = %d, want %d", cap(bg), maxBackgroundSubtasks)
+	}
+	for range cap(bg) {
+		bg <- struct{}{}
 	}
 	select {
-	case fg <- struct{}{}:
-		t.Fatal("expected pool to block past capacity")
+	case bg <- struct{}{}:
+		t.Fatal("expected background pool to block past capacity")
 	default:
 	}
-	for range cap(fg) {
-		<-fg
+	for range cap(bg) {
+		<-bg
 	}
 }
