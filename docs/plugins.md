@@ -2,10 +2,14 @@
 
 Plugins extend the agent with new tools written in JavaScript (or
 TypeScript, types stripped). One directory per plugin under
-`.agents/plugins/<name>/`, with a `plugin.json` and one entry file.
+`.agents/plugins/<name>/` (project) or `~/.nook/plugins/<name>/` (global),
+with a `plugin.json` and one entry file.
 Project plugins load only after `--workspace-trust trust`; the saved decision
 is reused on later runs. An untrusted workspace lists them as disabled and
-does not execute their top-level code or hooks.
+does not execute their top-level code or hooks. Global plugins under
+`~/.nook/plugins/` always load regardless of workspace trust. If both
+project and global directories define the same plugin name, the project
+plugin wins (even if disabled or skipped in the project).
 
 Example manifest:
 
@@ -79,8 +83,8 @@ Other load errors also skip the plugin with a warning on stderr. A missing
 plugins directory loads nothing. Set `NOOK_PLUGINS=0` (or `false`) to
 disable plugin loading entirely.
 
-Disable one plugin in the config file (global or project; a project
-section replaces the global one):
+Disable one plugin in the config file (global and project lists are merged
+as a deduplicated union):
 
 ```json
 {"plugins": {"disabled": ["todo"]}}
@@ -90,10 +94,14 @@ A disabled plugin is skipped entirely at load — its entry is never
 compiled, no runtime is created — and its tools never reach the
 model. A disabled name that matches no plugin warns at load, so a
 typo is visible. `/plugins` lists every discovered plugin with its
-tools and state (`loaded` / `disabled` / `skipped` with the reason),
-and RPC `list_plugins` returns the same information. There is no hot
-reload and no enable/disable command: edit the config file and
-restart. The harness never rewrites the config file.
+scope (`project` / `global`), tools, commands, hooks, and state
+(`loaded` / `disabled` / `skipped` with the reason), and RPC `list_plugins`
+returns the same information (`scope`, `tools`, `commands`, `hooks`).
+In RPC mode, send `reload_plugins` to rediscover plugins and rebuild the tool
+list without restarting. To validate a single plugin directory without starting
+a session, run `nookcode -check-plugin <dir>`. There is no enable/disable
+command: edit the config file and reload or restart. The harness never rewrites
+the config file.
 
 ## Commands
 
