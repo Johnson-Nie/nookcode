@@ -23,7 +23,13 @@ func delegation(task string) fakeStep {
 
 func readChildReceipt(t *testing.T, d *driver, start map[string]any, timeout time.Duration) session.SubtaskResult {
 	t.Helper()
-	end := d.waitFor("tool_end", timeout)
+	var end map[string]any
+	for {
+		end = d.waitFor("tool_end", timeout)
+		if id, _ := end["subtask_id"].(string); id == "" {
+			break
+		}
+	}
 	var report session.SubtaskResult
 	output, _ := end["output"].(string)
 	if err := json.Unmarshal([]byte(output), &report); err != nil ||
