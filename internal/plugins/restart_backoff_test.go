@@ -152,10 +152,19 @@ func TestDetachedRebuildWindowBoundsWaitAndErrorMessagesDistinguishTemporaryVsPe
 }
 
 func TestTimeoutRespectsActiveFailedLoadBackoff(t *testing.T) {
-	withShortRestartGrace(t, 60*time.Millisecond, 20*time.Millisecond, 500*time.Millisecond)
+	withShortRestartGrace(t, 120*time.Millisecond, 20*time.Millisecond, 500*time.Millisecond)
 	reg, root, p := loadSlowPlugin(t)
 	reg.CallTimeout = 25 * time.Millisecond
-	loadAttempts := countLoadAttempts(reg)
+	var loadAttempts atomic.Int32
+	loadEntered := make(chan struct{}, 4)
+	reg.SessionGetter = func() string {
+		loadAttempts.Add(1)
+		select {
+		case loadEntered <- struct{}{}:
+		default:
+		}
+		return "s1"
+	}
 
 	releaseCancel := make(chan struct{})
 	cancelEntered := make(chan struct{})
@@ -202,9 +211,14 @@ func TestTimeoutRespectsActiveFailedLoadBackoff(t *testing.T) {
 		}
 	}
 	releaseDetach()
+	select {
+	case <-loadEntered:
+	case <-time.After(time.Second):
+		t.Fatal("detached reload never entered slow.js before deadline")
+	}
 
-	// Call 2 times out at ~25ms and its 60ms interruptGrace expires at ~85ms,
-	// strictly inside the detached failure's 500ms cooldown (~60ms..~560ms).
+	// Call 2 times out at ~25ms and its 120ms interruptGrace expires at ~145ms,
+	// strictly inside the detached failure's 500ms cooldown (~120ms..~620ms).
 	if _, err := reg.Call(t.Context(), "slow", `{}`); err == nil {
 		t.Fatal("call 2 unexpectedly succeeded")
 	}
