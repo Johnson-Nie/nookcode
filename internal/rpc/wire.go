@@ -63,7 +63,7 @@ func (s *Server) writeEvent(ev Event) {
 }
 
 func (s *Server) coalesceDeltaLocked(ev Event) {
-	if s.deltaPending && (s.deltaEvent.Type != ev.Type || s.deltaEvent.TurnID != ev.TurnID || s.deltaEvent.StepID != ev.StepID) {
+	if s.deltaPending && (s.deltaEvent.Type != ev.Type || s.deltaEvent.TurnID != ev.TurnID || s.deltaEvent.StepID != ev.StepID || s.deltaEvent.SubtaskID != ev.SubtaskID) {
 		s.flushDeltaLocked()
 	}
 	if !s.deltaPending {
@@ -253,6 +253,10 @@ func encodeDeltaLine(ev *Event, seq uint64) []byte {
 	if ev.Text != "" {
 		b = append(b, `,"text":`...)
 		b = appendJSONString(b, ev.Text)
+	}
+	if ev.SubtaskID != "" {
+		b = append(b, `,"subtask_id":`...)
+		b = appendJSONString(b, ev.SubtaskID)
 	}
 	return append(b, '}', '\n')
 }

@@ -737,7 +737,7 @@ func loadTranscript(id, path string) ([]llm.Message, error) {
 			replayErr = applyInvocation(msgs, m.ToolInvocations)
 			return
 		}
-		if m.Role == subtaskFinalRole {
+		if m.Role == subtaskFinalRole || m.Role == thinkingRole {
 			return
 		}
 		if m.Role == clearMarkerRole || m.Role == compactMarkerRole {

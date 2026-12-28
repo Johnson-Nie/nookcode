@@ -252,7 +252,7 @@ func (c *Config) deliverSubtask(msgs []llm.Message, done subtaskCompletion) []ll
 	if c.persist(m) {
 		c.emit(Event{Kind: EventSubtaskDone, Text: done.report.Status, ToolName: tools.DelegateTool, ToolCallID: done.callID,
 			InvocationID: done.report.InvocationID, ToolOutput: m.Content, ToolOutputFile: done.report.Transcript,
-			ToolTruncated: done.report.Truncated})
+			ToolTruncated: done.report.Truncated, Background: true})
 		msgs = append(msgs, m)
 	}
 	c.notePersistErr(done.err)

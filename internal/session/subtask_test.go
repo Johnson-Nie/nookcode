@@ -200,3 +200,41 @@ func TestFinalizedSubtaskRequiresMatchingCompleteRecord(t *testing.T) {
 		})
 	}
 }
+
+func TestAppendThinkingSkippedOnReplay(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	parent, err := New("parent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer parent.Close()
+	child, err := parent.NewSubtask()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer child.Close()
+
+	if err := child.AppendThinking("   "); err != nil {
+		t.Fatal(err)
+	}
+	if err := child.AppendThinking("checking workspace layout"); err != nil {
+		t.Fatal(err)
+	}
+	if err := child.Append(llm.Message{Role: "assistant", Content: "Done."}); err != nil {
+		t.Fatal(err)
+	}
+	history, err := child.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(history) != 1 || history[0].Role != "assistant" || history[0].Content != "Done." {
+		t.Fatalf("thinking marker leaked into replay history: %+v", history)
+	}
+	raw, err := os.ReadFile(child.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"role":"`+thinkingRole+`"`) || !strings.Contains(string(raw), "checking workspace layout") {
+		t.Fatalf("expected __thinking__ record in transcript JSONL, got:\n%s", raw)
+	}
+}

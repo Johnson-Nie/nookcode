@@ -205,6 +205,19 @@ func (h *investigationHost) serve(ctx context.Context, reader io.Reader, writer 
 				cancelPost = cancel
 				frames = relayProviderPost(postCtx, h.pendingClient, req.ID, req.Post, h.posts)
 				continue
+			case "stream_event":
+				if req.Event == nil {
+					return failedInvestigation("child_exit", errors.New("missing investigation event"))
+				}
+				ev := *req.Event
+				if req.StreamError != "" {
+					ev.ToolErr = errors.New(req.StreamError)
+				}
+				switch ev.Kind {
+				case EventThinkingDelta, EventThinkingEnd, EventTextDelta, EventToolStart, EventToolEnd, EventStepRetry, EventStepDiscard:
+					h.parent.publishEvent(ev)
+				}
+				continue
 			case "finished":
 				if req.Result == nil || h.pending != "" {
 					return failedInvestigation("child_exit", errors.New("incomplete investigation result"))

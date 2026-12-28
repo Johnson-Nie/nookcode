@@ -60,11 +60,11 @@ func (s *Server) onEvent(ev agent.Event) {
 
 	switch ev.Kind {
 	case agent.EventTextDelta:
-		s.writeEvent(Event{Type: "text_delta", Text: ev.Text})
+		s.writeEvent(Event{Type: "text_delta", StepID: ev.StepID, SubtaskID: ev.SubtaskID, Text: ev.Text})
 	case agent.EventThinkingDelta:
-		s.writeEvent(Event{Type: "thinking_delta", Text: ev.Text})
+		s.writeEvent(Event{Type: "thinking_delta", StepID: ev.StepID, SubtaskID: ev.SubtaskID, Text: ev.Text})
 	case agent.EventThinkingEnd:
-		s.writeEvent(Event{Type: "thinking_end", Text: ev.Text})
+		s.writeEvent(Event{Type: "thinking_end", StepID: ev.StepID, SubtaskID: ev.SubtaskID, Text: ev.Text})
 	case agent.EventStepUsage:
 		if s.turnUsage.CanAdd(ev.Usage) {
 			s.turnUsage.Add(ev.Usage)
@@ -73,18 +73,18 @@ func (s *Server) onEvent(ev agent.Event) {
 	case agent.EventLLMRequest:
 		s.writeEvent(Event{Type: "llm_request", StepID: ev.StepID, SubtaskID: ev.SubtaskID, Request: ev.Request, Operation: ev.Operation, Attempt: ev.Attempt})
 	case agent.EventToolStart:
-		s.writeEvent(Event{Type: "tool_start", Tool: ev.ToolName, ToolCallID: ev.ToolCallID, InvocationID: ev.InvocationID, Args: parseToolArgs(ev.ToolArgs)})
+		s.writeEvent(Event{Type: "tool_start", StepID: ev.StepID, SubtaskID: ev.SubtaskID, Tool: ev.ToolName, ToolCallID: ev.ToolCallID, InvocationID: ev.InvocationID, Args: parseToolArgs(ev.ToolArgs)})
 	case agent.EventSubtaskStarted:
 		s.writeEvent(Event{Type: "subtask_started", Tool: ev.ToolName, ToolCallID: ev.ToolCallID, InvocationID: ev.InvocationID, OutputFile: ev.ToolOutputFile, Background: ev.Background})
 	case agent.EventSubtaskDone:
 		s.writeEvent(Event{
 			Type: "subtask_done", Tool: ev.ToolName, ToolCallID: ev.ToolCallID, InvocationID: ev.InvocationID,
-			Status: ev.Text, OutputFile: ev.ToolOutputFile, Output: ev.ToolOutput, Truncated: ev.ToolTruncated, Background: true,
+			Status: ev.Text, OutputFile: ev.ToolOutputFile, Output: ev.ToolOutput, Truncated: ev.ToolTruncated, Background: ev.Background,
 		})
 	case agent.EventToolEnd:
 		out, trunc := capOutput(ev.ToolOutput, maxToolOutputChars)
 		e := Event{
-			Type: "tool_end", Tool: ev.ToolName, ToolCallID: ev.ToolCallID, InvocationID: ev.InvocationID,
+			Type: "tool_end", StepID: ev.StepID, SubtaskID: ev.SubtaskID, Tool: ev.ToolName, ToolCallID: ev.ToolCallID, InvocationID: ev.InvocationID,
 			Output: out, Truncated: trunc || ev.ToolTruncated, CountLowerBound: ev.ToolCountLowerBound,
 			Status: string(ev.ToolStatus), ExitCode: ev.ToolExitCode, OutputFile: ev.ToolOutputFile,
 		}
@@ -135,9 +135,9 @@ func (s *Server) onEvent(ev agent.Event) {
 	case agent.EventStopBlocked:
 		s.writeEvent(Event{Type: "stop_blocked", Text: ev.Text})
 	case agent.EventStepRetry:
-		s.writeEvent(Event{Type: "step_retry", Text: ev.Text})
+		s.writeEvent(Event{Type: "step_retry", StepID: ev.StepID, SubtaskID: ev.SubtaskID, Text: ev.Text})
 	case agent.EventStepDiscard:
-		s.writeEvent(Event{Type: "step_discard", Text: ev.Text})
+		s.writeEvent(Event{Type: "step_discard", StepID: ev.StepID, SubtaskID: ev.SubtaskID, Text: ev.Text})
 	}
 }
 

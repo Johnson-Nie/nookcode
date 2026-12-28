@@ -56,7 +56,14 @@ func TestRPCCancelDelegatedInvestigationAndResumeParent(t *testing.T) {
 			if response["cancelled"] != true && response["aborted"] != true {
 				t.Fatalf("cancellation failed: %v", response)
 			}
-			end := d.waitFor("tool_end", timeout)
+			var end map[string]any
+			for {
+				ev := d.waitFor("tool_end", timeout)
+				if sub, _ := ev["subtask_id"].(string); sub == "" {
+					end = ev
+					break
+				}
+			}
 			output, _ := end["output"].(string)
 			var report session.SubtaskResult
 			if err := json.Unmarshal([]byte(output), &report); err != nil || report.Transcript != ref || report.Status != "cancelled" || report.Reason != "abort" || end["invocation_id"] != invocation {

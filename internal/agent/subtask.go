@@ -267,9 +267,14 @@ func (c *Config) delegate(ctx context.Context, inv llm.ToolInvocation, argsJSON 
 	c.addObservedUsage(total, done.usage)
 	report := done.report
 	if !done.finalized {
+		c.emit(Event{Kind: EventSubtaskDone, Text: "failed", ToolName: inv.ToolName, ToolCallID: inv.ToolCallID,
+			InvocationID: inv.ID, ToolOutputFile: report.Transcript, Background: false})
 		c.noteStorageErr(done.err)
 		return tools.ToolResult{OutputFile: report.Transcript}, nil, false, done.err, done.err
 	}
+	c.emit(Event{Kind: EventSubtaskDone, Text: report.Status, ToolName: inv.ToolName, ToolCallID: inv.ToolCallID,
+		InvocationID: inv.ID, ToolOutput: report.Text(), ToolOutputFile: report.Transcript,
+		ToolTruncated: report.Truncated, Background: false})
 	return tools.ToolResult{Text: report.Text(), OutputFile: report.Transcript, Truncated: report.Truncated}, nil, false, done.err, nil
 }
 

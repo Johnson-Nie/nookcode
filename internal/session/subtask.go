@@ -20,6 +20,8 @@ const SubtaskResultKind = "subtask_result"
 const MaxSubtaskResultBytes = 4096
 const subtaskStartRole = "__subtask_started__"
 const subtaskFinalRole = "__subtask_finalized__"
+const thinkingRole = "__thinking__"
+const maxThinkingRecordBytes = 256 * 1024
 const subtaskDir = "subtasks"
 
 // NewSubtask creates a foreground transcript in the parent's stable output
@@ -132,6 +134,18 @@ func (s *Store) FinalizeSubtask(report SubtaskResult) error {
 		return errors.New("invalid terminal subtask result")
 	}
 	return s.Append(llm.Message{Role: subtaskFinalRole, InvocationID: report.InvocationID, Content: report.Text()})
+}
+
+// AppendThinking records a display-only reasoning trace in the transcript.
+// Replay skips these records so they are never sent back to the model.
+func (s *Store) AppendThinking(text string) error {
+	if strings.TrimSpace(text) == "" {
+		return nil
+	}
+	if len(text) > maxThinkingRecordBytes {
+		text = text[:maxThinkingRecordBytes]
+	}
+	return s.Append(llm.Message{Role: thinkingRole, Content: text})
 }
 
 func (s *Store) familyDirLocked() string {

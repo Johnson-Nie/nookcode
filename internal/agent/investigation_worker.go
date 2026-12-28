@@ -51,6 +51,7 @@ type investigationRequest struct {
 	Count               int64
 	Trace               *llm.RequestTrace    `json:",omitempty"`
 	Event               *Event               `json:",omitempty"`
+	StreamError         string               `json:",omitempty"`
 	Approval            *ApprovalRequest     `json:",omitempty"`
 	Continuation        *ContinuationRequest `json:",omitempty"`
 	Result              *investigationResult `json:",omitempty"`
@@ -247,6 +248,22 @@ func (p *investigationPeer) run(ctx context.Context, s *investigationSpec) (resu
 			case EventStepUsage, EventLLMRequest, EventApproval, EventApprovalReview:
 				e.SubtaskID = s.Invocation.ID
 				p.call(investigationRequest{Kind: "event", Event: &e})
+			case EventThinkingEnd:
+				if e.Text != "" {
+					_ = store.AppendThinking(e.Text)
+				}
+				e.SubtaskID = s.Invocation.ID
+				e.Err, e.ToolErr = nil, nil
+				p.send(investigationRequest{Kind: "stream_event", Event: &e})
+			case EventThinkingDelta, EventTextDelta, EventToolStart, EventToolEnd, EventStepRetry, EventStepDiscard:
+				e.SubtaskID = s.Invocation.ID
+				var streamErr string
+				if e.ToolErr != nil {
+					streamErr = e.ToolErr.Error()
+					e.ToolErr = nil
+				}
+				e.Err = nil
+				p.send(investigationRequest{Kind: "stream_event", Event: &e, StreamError: streamErr})
 			}
 		},
 		Ask: func(req ApprovalRequest) (bool, error) {

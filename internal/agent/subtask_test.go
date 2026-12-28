@@ -161,7 +161,7 @@ func TestDelegateSeparatesHistoryAndChargesParent(t *testing.T) {
 	var transcript string
 	steps := map[string]bool{}
 	for _, e := range events {
-		if e.Kind == EventTextDelta && strings.Contains(e.Text, "Found it") || e.Kind == EventToolStart && e.ToolName == "read" {
+		if e.SubtaskID == "" && (e.Kind == EventTextDelta && strings.Contains(e.Text, "Found it") || e.Kind == EventToolStart && e.ToolName == "read") {
 			t.Fatal("child activity appeared in the parent's answer")
 		}
 		switch e.Kind {
