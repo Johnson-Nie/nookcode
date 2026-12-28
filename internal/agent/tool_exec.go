@@ -88,6 +88,8 @@ func (t *taskRun) dispatchTool(toolCtx context.Context, tc *llm.ToolCall, argsJS
 		o.res, o.err = t.c.teamSend(argsJSON)
 	case tools.TeamMailboxTool:
 		o.res, o.err = t.c.teamMailbox(argsJSON)
+	case tools.TeamStatusTool:
+		o.res, o.err = t.c.teamStatus(argsJSON)
 	case "ask_user":
 		o.res.Text, o.humanAnswer, o.err = t.c.askUser(t.ctx, argsJSON)
 		if errors.Is(o.err, ErrApprovalDetached) || t.ctx.Err() != nil {

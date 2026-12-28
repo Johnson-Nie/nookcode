@@ -6,6 +6,7 @@ const (
 	TeamTaskTool    = "team_task"
 	TeamSendTool    = "team_send"
 	TeamMailboxTool = "team_mailbox"
+	TeamStatusTool  = "team_status"
 )
 
 // TeamToolDefs returns the opt-in coordination tools for explicit team mode.
@@ -27,6 +28,11 @@ func TeamToolDefs() []llm.ToolDef {
 			TeamMailboxTool,
 			"Read direct mailbox messages for a named teammate (defaults to 'lead'). Do not poll in a loop.",
 			`{"type":"object","additionalProperties":false,"properties":{"name":{"type":"string","minLength":1,"maxLength":32}}}`,
+		),
+		llm.Tool(
+			TeamStatusTool,
+			"Run a deterministic team health check covering task counts, stalled members, pending worktrees awaiting accept/discard, and blocked deadlocks.",
+			`{"type":"object","additionalProperties":false,"properties":{"stall_seconds":{"type":"integer","minimum":1,"maximum":86400}}}`,
 		),
 	}
 }

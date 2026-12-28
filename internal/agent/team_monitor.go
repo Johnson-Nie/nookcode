@@ -1,0 +1,128 @@
+package agent
+
+import (
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"nook/internal/session"
+	"nook/internal/tools"
+)
+
+const defaultTeamStallThreshold = 3 * time.Minute
+
+type TeamTaskCounts struct {
+	Pending    int `json:"pending"`
+	InProgress int `json:"in_progress"`
+	Completed  int `json:"completed"`
+	Accepted   int `json:"accepted"`
+	Discarded  int `json:"discarded"`
+	Blocked    int `json:"blocked"`
+}
+
+type TeamHealthReport struct {
+	Tasks            TeamTaskCounts       `json:"tasks"`
+	Members          []session.TeamMember `json:"members"`
+	StalledMembers   []string             `json:"stalled_members,omitempty"`
+	PendingWorktrees []string             `json:"pending_worktrees,omitempty"`
+	BlockedDeadlock  bool                 `json:"blocked_deadlock,omitempty"`
+	CheckedAt        string               `json:"checked_at"`
+}
+
+// CheckTeamHealth performs a deterministic (zero-LLM) inspection of the team
+// task board, registered members, live subtasks, and unaccepted worktrees.
+func (c *Config) CheckTeamHealth(stallThreshold time.Duration) (TeamHealthReport, error) {
+	if c.Session == nil {
+		return TeamHealthReport{}, fmt.Errorf("team_status requires an active session")
+	}
+	if stallThreshold <= 0 {
+		stallThreshold = defaultTeamStallThreshold
+	}
+	now := time.Now().UTC()
+	report := TeamHealthReport{CheckedAt: now.Format(time.RFC3339Nano)}
+
+	tasks, err := c.Session.ListTeamTasks()
+	if err != nil {
+		return TeamHealthReport{}, err
+	}
+	byID := make(map[string]session.TeamTask, len(tasks))
+	for _, t := range tasks {
+		byID[t.ID] = t
+	}
+	hasInProgress := false
+	for _, t := range tasks {
+		switch t.Status {
+		case session.TeamTaskPending:
+			report.Tasks.Pending++
+			if session.TeamTaskBlocked(t, byID) {
+				report.Tasks.Blocked++
+			}
+		case session.TeamTaskInProgress:
+			report.Tasks.InProgress++
+			hasInProgress = true
+		case session.TeamTaskCompleted:
+			report.Tasks.Completed++
+			if t.WorktreeID != "" || t.WorktreeDir != "" {
+				report.PendingWorktrees = append(report.PendingWorktrees, t.ID)
+			}
+		case session.TeamTaskAccepted:
+			report.Tasks.Accepted++
+		case session.TeamTaskDiscarded:
+			report.Tasks.Discarded++
+		}
+	}
+
+	members, err := c.Session.ListTeamMembers()
+	if err != nil {
+		return TeamHealthReport{}, err
+	}
+	report.Members = members
+
+	liveByID := make(map[string]SubtaskStatus)
+	for _, st := range c.Subtasks() {
+		liveByID[st.InvocationID] = st
+	}
+	anyLive := len(liveByID) > 0
+	for _, m := range members {
+		if m.State != session.TeamMemberRunning {
+			continue
+		}
+		st, ok := liveByID[m.InvocationID]
+		if !ok {
+			report.StalledMembers = append(report.StalledMembers, m.Name)
+			continue
+		}
+		if !st.LastActivityAt.IsZero() && now.Sub(st.LastActivityAt) >= stallThreshold {
+			report.StalledMembers = append(report.StalledMembers, m.Name)
+		}
+	}
+
+	if !anyLive && !hasInProgress && report.Tasks.Pending > 0 && report.Tasks.Blocked == report.Tasks.Pending {
+		report.BlockedDeadlock = true
+	}
+	return report, nil
+}
+
+func (c *Config) teamStatus(argsJSON string) (tools.ToolResult, error) {
+	var args struct {
+		StallSeconds int `json:"stall_seconds"`
+	}
+	if argsJSON != "" {
+		if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
+			return tools.ToolResult{}, err
+		}
+	}
+	threshold := defaultTeamStallThreshold
+	if args.StallSeconds > 0 {
+		threshold = time.Duration(args.StallSeconds) * time.Second
+	}
+	report, err := c.CheckTeamHealth(threshold)
+	if err != nil {
+		return tools.ToolResult{}, err
+	}
+	data, err := json.MarshalIndent(report, "", "  ")
+	if err != nil {
+		return tools.ToolResult{}, err
+	}
+	return tools.ToolResult{Text: string(data)}, nil
+}
