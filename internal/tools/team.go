@@ -3,7 +3,9 @@ package tools
 import "nook/internal/llm"
 
 const (
-	TeamTaskTool = "team_task"
+	TeamTaskTool    = "team_task"
+	TeamSendTool    = "team_send"
+	TeamMailboxTool = "team_mailbox"
 )
 
 // TeamToolDefs returns the opt-in coordination tools for explicit team mode.
@@ -15,6 +17,16 @@ func TeamToolDefs() []llm.ToolDef {
 			TeamTaskTool,
 			"Manage the session's shared team task board (create, list, claim, complete, accept, discard). Accept or discard automatically cleans up any worktree attached to the task. Prefer delegating with task_id for writable work so the worktree is kept until lead accepts.",
 			`{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","enum":["create","list","claim","complete","accept","discard"]},"id":{"type":"string","minLength":1},"title":{"type":"string","minLength":1,"maxLength":512},"owner":{"type":"string","minLength":1,"maxLength":64},"depends_on":{"type":"array","items":{"type":"string","minLength":1}},"summary":{"type":"string","maxLength":4096}},"required":["action"]}`,
+		),
+		llm.Tool(
+			TeamSendTool,
+			"Send a direct mailbox message to a named teammate or 'lead'. If the recipient is currently running, the message is also steered into their active loop without polling.",
+			`{"type":"object","additionalProperties":false,"properties":{"to":{"type":"string","minLength":1,"maxLength":32},"body":{"type":"string","minLength":1,"maxLength":8192},"from":{"type":"string","minLength":1,"maxLength":32}},"required":["to","body"]}`,
+		),
+		llm.Tool(
+			TeamMailboxTool,
+			"Read direct mailbox messages for a named teammate (defaults to 'lead'). Do not poll in a loop.",
+			`{"type":"object","additionalProperties":false,"properties":{"name":{"type":"string","minLength":1,"maxLength":32}}}`,
 		),
 	}
 }

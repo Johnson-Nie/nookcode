@@ -96,3 +96,65 @@ func (c *Config) teamTask(argsJSON string) (tools.ToolResult, error) {
 	}
 	return tools.ToolResult{Text: string(data)}, nil
 }
+
+func (c *Config) teamSend(argsJSON string) (tools.ToolResult, error) {
+	if c.Session == nil {
+		return tools.ToolResult{}, fmt.Errorf("team_send requires an active session")
+	}
+	var args struct {
+		To   string `json:"to"`
+		Body string `json:"body"`
+		From string `json:"from"`
+	}
+	if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
+		return tools.ToolResult{}, err
+	}
+	msg, err := c.Session.SendTeamMessage(args.From, args.To, args.Body)
+	if err != nil {
+		return tools.ToolResult{}, err
+	}
+	steered := false
+	if msg.To != "lead" {
+		if m, ok, err := c.Session.GetTeamMember(msg.To); err == nil && ok && m.InvocationID != "" {
+			steered = c.SteerSubtask(m.InvocationID, fmt.Sprintf("[mailbox from %s]: %s", msg.From, msg.Body))
+		}
+	}
+	payload := map[string]any{
+		"message": msg,
+		"steered": steered,
+	}
+	data, err := json.MarshalIndent(payload, "", "  ")
+	if err != nil {
+		return tools.ToolResult{}, err
+	}
+	return tools.ToolResult{Text: string(data)}, nil
+}
+
+func (c *Config) teamMailbox(argsJSON string) (tools.ToolResult, error) {
+	if c.Session == nil {
+		return tools.ToolResult{}, fmt.Errorf("team_mailbox requires an active session")
+	}
+	var args struct {
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
+		return tools.ToolResult{}, err
+	}
+	msgs, err := c.Session.ReadTeamMailbox(args.Name)
+	if err != nil {
+		return tools.ToolResult{}, err
+	}
+	name := strings.TrimSpace(args.Name)
+	if name == "" {
+		name = "lead"
+	}
+	payload := map[string]any{
+		"name":     name,
+		"messages": msgs,
+	}
+	data, err := json.MarshalIndent(payload, "", "  ")
+	if err != nil {
+		return tools.ToolResult{}, err
+	}
+	return tools.ToolResult{Text: string(data)}, nil
+}

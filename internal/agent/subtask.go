@@ -200,6 +200,8 @@ type delegation struct {
 	ctx     context.Context
 	wt      *worktreeHandle
 	taskID  string
+	member  string
+	profile string
 }
 
 func isWritableDelegateArgs(argsJSON string) bool {
@@ -253,6 +255,7 @@ func (c *Config) delegate(ctx context.Context, inv llm.ToolInvocation, argsJSON 
 		KeepWorktree bool   `json:"keep_worktree"`
 		Resume       string `json:"resume"`
 		TaskID       string `json:"task_id"`
+		Member       string `json:"member"`
 	}
 	if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
 		return res, nil, false, nil, err
@@ -263,6 +266,12 @@ func (c *Config) delegate(ctx context.Context, inv llm.ToolInvocation, argsJSON 
 	profile, err := resolveDelegateProfile(args.Profile, args.Writable)
 	if err != nil {
 		return res, nil, false, nil, err
+	}
+	member := strings.TrimSpace(args.Member)
+	if member != "" {
+		if err := session.ValidateTeamMemberName(member); err != nil {
+			return res, nil, false, nil, err
+		}
 	}
 	if args.KeepWorktree && !args.Writable {
 		return res, nil, false, nil, errors.New("keep_worktree requires writable=true")
@@ -322,7 +331,7 @@ func (c *Config) delegate(ctx context.Context, inv llm.ToolInvocation, argsJSON 
 	if spec != nil {
 		model = applyInvestigation(spec, c, choice)
 	}
-	d := &delegation{parent: c, store: store, ctx: ctx, inv: inv, spec: spec, specErr: specErr, model: model, wt: wt, taskID: taskID}
+	d := &delegation{parent: c, store: store, ctx: ctx, inv: inv, spec: spec, specErr: specErr, model: model, wt: wt, taskID: taskID, member: member, profile: profile}
 	if args.Background {
 		cleanupOnEarlyExit = false
 		report := session.SubtaskResult{Status: "running", InvocationID: inv.ID, Transcript: store.Path}
@@ -364,6 +373,15 @@ func (d *delegation) start(background bool) {
 	}
 	d.ctx = d.parent.activeSubtasks.start(d.ctx, SubtaskStatus{InvocationID: inv.ID, ToolCallID: inv.ToolCallID,
 		Transcript: d.store.Path, Background: background}, deadline)
+	if d.member != "" && d.parent != nil && d.parent.Session != nil {
+		_ = d.parent.Session.UpsertTeamMember(session.TeamMember{
+			Name:         d.member,
+			Profile:      d.profile,
+			InvocationID: inv.ID,
+			Transcript:   d.store.Path,
+			State:        session.TeamMemberRunning,
+		})
+	}
 	d.parent.emit(Event{Kind: EventSubtaskStarted, ToolName: inv.ToolName, ToolCallID: inv.ToolCallID,
 		InvocationID: inv.ID, ToolOutputFile: d.store.Path, Background: background})
 }
@@ -401,12 +419,30 @@ func (d *delegation) run() subtaskCompletion {
 		report.Result = merged
 		report.Truncated = report.Truncated || truncated
 	}
+	var wtID, wtDir string
+	if d.wt != nil && d.wt.keep {
+		wtID, wtDir = d.wt.id, d.wt.dir
+	}
 	if d.taskID != "" && d.parent != nil && d.parent.Session != nil {
-		var wtID, wtDir string
-		if d.wt != nil && d.wt.keep {
-			wtID, wtDir = d.wt.id, d.wt.dir
+		owner := d.member
+		if owner == "" {
+			owner = inv.ID
 		}
-		_, _ = d.parent.Session.CompleteTeamTask(d.taskID, inv.ID, report.Result, wtID, wtDir)
+		_, _ = d.parent.Session.CompleteTeamTask(d.taskID, owner, report.Result, wtID, wtDir)
+	}
+	if d.member != "" && d.parent != nil && d.parent.Session != nil {
+		state := session.TeamMemberDone
+		if report.Status == "cancelled" || report.Status == "failed" {
+			state = session.TeamMemberStopped
+		}
+		_ = d.parent.Session.UpsertTeamMember(session.TeamMember{
+			Name:         d.member,
+			Profile:      d.profile,
+			InvocationID: inv.ID,
+			Transcript:   d.store.Path,
+			WorktreeID:   wtID,
+			State:        state,
+		})
 	}
 	switch {
 	case report.Reason == "forced_stop", report.Reason == "approval_detached":

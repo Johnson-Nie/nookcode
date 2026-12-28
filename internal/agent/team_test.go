@@ -86,3 +86,54 @@ func TestTeamTaskAcceptCleansUpDelegateWorktree(t *testing.T) {
 		t.Fatalf("worktree should be deleted after accept, err=%v", err)
 	}
 }
+
+func TestTeamDelegateMemberAndMailbox(t *testing.T) {
+	dir := t.TempDir()
+	c := &Config{
+		Exec:  &tools.Executor{Root: dir},
+		Tools: append(ToolDefs(), tools.TeamToolDefs()...),
+		Mode:  approvalmode.Auto,
+	}
+	openSubtaskTestSession(t, c)
+
+	srv, _ := scriptedServer(t, func(i int, req scriptedRequest) (int, string) {
+		switch i {
+		case 0:
+			return 200, toolCallSSE("del-1", tools.DelegateTool, `{"task":"check api","context":"","member":"backend"}`)
+		case 1:
+			return 200, textSSE("API check complete.")
+		case 2:
+			return 200, textSSE("Done.")
+		default:
+			t.Fatalf("unexpected request %d", i)
+			return 500, ""
+		}
+	})
+	defer srv.Close()
+	c.Client = &llm.Client{API: "chat", APIKey: "k", Provider: "p", Model: "m", BaseURL: srv.URL, MaxTokens: 128}
+
+	if _, _, err := c.Run(context.Background(), []llm.Message{{Role: "user", Content: "check api"}}); err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+	m, ok, err := c.Session.GetTeamMember("backend")
+	if err != nil || !ok || m.State != session.TeamMemberDone {
+		t.Fatalf("expected backend member done, got m=%+v ok=%v err=%v", m, ok, err)
+	}
+	if _, err := c.teamSend(`{"to":"backend","body":"confirm status code","from":"lead"}`); err != nil {
+		t.Fatalf("teamSend failed: %v", err)
+	}
+	mbRes, err := c.teamMailbox(`{"name":"backend"}`)
+	if err != nil {
+		t.Fatalf("teamMailbox failed: %v", err)
+	}
+	var mb struct {
+		Name     string                `json:"name"`
+		Messages []session.TeamMessage `json:"messages"`
+	}
+	if err := json.Unmarshal([]byte(mbRes.Text), &mb); err != nil {
+		t.Fatalf("unmarshal mailbox: %v", err)
+	}
+	if mb.Name != "backend" || len(mb.Messages) != 1 || mb.Messages[0].Body != "confirm status code" {
+		t.Fatalf("unexpected mailbox: %+v", mb)
+	}
+}
