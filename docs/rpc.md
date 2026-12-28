@@ -292,6 +292,7 @@ echoed in the response):
   work after resume still reports turn and current-run costs.
 - `jobs` → background bash jobs (`id`, `status` [`running`, `done`, or `unknown`], `elapsed` seconds, `command`, plus `cwd`, `output_file`, `pid`, `pgid`, `adopted`, `recovery_note`, `exit_code` when known, and `error` when present).
 - `todos` → `{"todos":[{"id":"1","content":"...","status":"pending"|"in_progress"|"completed"|"cancelled"}]}`. Read-only snapshot of the current session's `todo_write` checklist (also routed from `/todo` and `/todos`; cleared on `clear` and session switches).
+- `team_status` → `{"team_mode":true|false,"health":{...}}`. Deterministic (zero-LLM) snapshot of team task counts, registered members, stalled members, pending worktrees awaiting `accept`/`discard`, and blocked deadlocks (also routed from `/team` and `/team status`).
 - `stop_job` `{"job_id":"bg-1"}` → explicitly terminates a running/adopted job (also available via `/jobs stop <id>` or `/jobs kill <id>`); refuses `unknown` jobs without signalling. Returns `{"job_id":"bg-1","text":"...","exit_code":...,"output_file":"..."}`.
 - `new_session` → `{"session":"<new id>"}`. Starts a fresh session
   and zeroes the runner totals. Session ids are second-resolution
@@ -343,6 +344,7 @@ echoed in the response):
 - `purge_trash` `{"trash_id":"..."}` → `{"purged":true,"id":"..."}`. Permanently removes one trash entry (including corrupt entries).
 - `purge_expired_trash` → `{"purged":N,"reclaimed_bytes":N}`. Permanently removes trash entries older than the 30-day TTL.
 - `set_tool_mode` `{"mode":"plan"|"default"}` → `{"tool_mode":"plan"}`. First-class switch of the loop's tool set (read-only plan mode, or back to the full default set): the same effect as the plan plugin's `/plan` / `/execute`, but it works even when the project has no plan plugin. An unknown or missing mode is an error; switching to the current mode is a no-op. `get_state` and `agent_settled` report the new mode at once. The mode is session-only: a new or resumed session resets it to default.
+- `set_team_mode` `{"mode":"on"|"off"}` → `{"team_mode":true|false}`. Dynamically attaches or detaches the opt-in team tools (`team_task`, `team_send`, `team_mailbox`, `team_status`). Normal sessions load none of these tools until enabled (also routed from `/team on` and `/team off`, or `-team` at startup).
 - `set_approval_mode` `{"mode":"ask-for-approval"|"approve-for-me"|"full-access"}`
   → `{"mode":"..."}`. Applies immediately and lasts for the life of the
   server process. In-flight tool preparation and automated review use the

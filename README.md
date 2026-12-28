@@ -6,7 +6,7 @@ It supports:
 - **Core coding tools**: `read`, `write`, `edit`, `apply_patch` (atomic multi-file patches), `bash` (with in-process background jobs), `grep`, `glob`, `git_status`
 - **Intelligence & planning**: `lsp` (lazy stdio Language Server Protocol client: diagnostics, definition, references, hover, document & workspace symbols), `memory` (persistent cross-session project/global notes), `todo_write` (structured task checklist), `load_skill` (`SKILL.md` skills), `ask_user`
 - **Web**: `webfetch` (HTML-to-Markdown with SSRF protection), `websearch` (Brave, Tavily, or SearXNG)
-- **Delegation**: `delegate` (read-only or writable subagents in isolated temporary git worktrees)
+- **Delegation & Team Mode**: `delegate` (profiles: `explore`, `reviewer`, `coder`; writable worktree isolation; `resume` continuation; background slots), plus opt-in Team Mode (`-team` / `/team [on|off|status]`) with shared task board (`team_task`), direct mailbox (`team_send` / `team_mailbox`), deferred worktree cleanup on `accept`/`discard`, and deterministic health checks (`team_status`)
 - **Extensibility**: MCP client (stdio & Streamable HTTP), JavaScript plugins, and declarative Shell Hooks (`PreToolUse` / `PostToolUse` / `Stop` / `SessionStart`)
 - **Safety & recovery**: approval modes (`ask-for-approval`, `approve-for-me`, `full-access`), OS sandboxing (`--sandbox`: macOS Seatbelt / Linux `bwrap`), per-turn file rollback (`/undo`), and transcript rollback (`/rollback`)
 - **Interfaces**: interactive REPL, headless single-task `-p`, and JSONL stdio `--rpc` for GUIs (see [docs/rpc.md](docs/rpc.md))

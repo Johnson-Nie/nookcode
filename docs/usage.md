@@ -217,8 +217,9 @@
   - Existing `suggest` and `auto` settings are accepted. `suggest` has
     the same policy as `ask-for-approval`. `auto` skips routine prompts and
     still asks for protected writes and host Git status under `--sandbox`.
-- Ask the agent to delegate a focused investigation, for example, “Delegate finding where the CLI saves sessions, then explain the result.” The `delegate` tool takes a `task` and a `context` string (which may be empty). The child receives those inputs, a read-only system prompt listing its available tools, and applicable workspace guidance. Its file reads, searches and intermediate replies go into a separate session transcript. Set `investigationModel` on the active provider to run that foreground child on another configured model; otherwise, and for a background delegation, it uses the parent model. See [configuration](configuration.md).
-  By default the parent waits for the child. The child can use the parent's available `read`, `grep`, `glob`, `read_guidance` and `git_status` tools under the current approval policy. It has up to eight model steps, reduced by a smaller parent step limit, plus one tool-free final attempt if its allowance permits.
+- Ask the agent to delegate a focused subtask, for example, “Delegate finding where the CLI saves sessions, then explain the result.” The `delegate` tool takes `task` and `context` strings (which may be empty), plus optional `profile` (`explore`, `reviewer`, or `coder`), `writable`, `keep_worktree`, `background`, `resume` (a prior subtask transcript path or ID to continue from), `task_id` (attaches a shared team task and keeps a writable worktree until `team_task` `accept`/`discard`), and `member` (registers a named teammate for `team_send`).
+  By default it runs a read-only `explore` child (up to 8 steps; `read`, `grep`, `glob`, `read_guidance`, `git_status`). `profile:"reviewer"` stays read-only, adds `lsp`, and allows up to 12 steps. `writable:true` (or `profile:"coder"`, which requires `writable:true`) runs inside an isolated temporary git worktree with editing and verification tools (up to 20 steps) and summarizes changed files and diff back to the parent. Set `investigationModel` on the active provider to run a foreground child on another configured model; otherwise, and for a background delegation, it uses the parent model. See [configuration](configuration.md).
+  By default the parent waits for the child under the current approval policy (reduced by a smaller parent step limit, plus one tool-free final attempt if its allowance permits).
   The parent receives the invocation ID, status, transcript path and up to 4096 UTF-8 bytes of result text. Cancelling the turn also cancels its child. RPC clients can cancel just the child.
   Compaction retains at most one `result` field across delegated receipts in the parent context, up to 4096 UTF-8 bytes in total. When compaction omits an older answer, the receipt keeps its transcript path and sets `truncated` to `true`.
   The child saves the terminal receipt after result hooks run. Reopening the parent restores that receipt once, even if the process stopped just before recording the delivery. A child with only a draft answer is marked `interrupted` with its transcript path. Recovery uses the previously recorded usage.
@@ -551,7 +552,10 @@
   `/model`, `/permissions`, `/sessions [search <query>]`, `/resume`, `/rename`,
   `/trash [list|restore <id>|purge <id>|purge-expired]` (manages deleted
   sessions archived under `~/.nook/trash/sessions/` with a 30-day TTL),
-  `/skill:<name>`, `/plugins`, `/usage`, `/jobs`, `/todo`, `/prune-artifacts`,
+  `/skill:<name>`, `/plugins`, `/usage`, `/jobs`, `/todo`, `/team [on|off|status]`
+  (opt-in team mode: `team_task`, `team_send`, `team_mailbox`, `team_status`;
+  also available via `-team` at startup, zero context overhead when off),
+  `/prune-artifacts`,
   `/export [path]` (exports current session transcript to Markdown inside the
   workspace), `/clear`, `/compact`, `/undo` (reverts file edits from the last
   turn), `/rollback [N]` (drops the last N transcript turns with an archive

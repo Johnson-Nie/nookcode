@@ -10,12 +10,15 @@ internal/llm/gemini.go       // Native Google Gemini API (streamGenerateContent?
 internal/llm/image.go        // Image type + wire parts for chat/responses/anthropic/gemini
 internal/agent/loop.go       // single loop: LLM -> tool -> observe -> repeat
 internal/agent/deferred.go   // deferred tool registry, tool_search & tool_call static proxy
+internal/agent/team.go       // opt-in team task board & direct mailbox handlers
+internal/agent/team_monitor.go // deterministic team health & deadlock checks
 internal/agent/prompts/system.md // lightweight system prompt, embedded
 internal/app/app.go          // startup, config/trust wiring, REPL runner & session lifecycle
 internal/tools/tools.go      // read/write/edit/bash, workspace-root jail, timeout
 internal/tools/apply_patch.go // atomic multi-file patch tool (Add/Update/Move/Delete)
 internal/tools/undo.go       // per-turn file snapshot stack for /undo
 internal/tools/todo.go       // structured per-session task checklist (todo_write / /todo)
+internal/tools/team.go       // opt-in team tools (team_task, team_send, team_mailbox, team_status)
 internal/tools/sandbox.go    // --sandbox: macOS Seatbelt / Linux bwrap invocation + probe
 internal/tools/webfetch.go   // webfetch tool: http(s) fetch, HTML to Markdown, SSRF protection
 internal/tools/websearch.go  // websearch tool: Brave, Tavily, SearXNG, Exa MCP, and DuckDuckGo providers with keyless fallback
@@ -29,6 +32,8 @@ internal/mcp/                // MCP client (stdio & Streamable HTTP transports)
 internal/memory/             // persistent cross-session project/global markdown notes
 internal/session/session.go  // JSONL append, OS file locking, resume & rollback
 internal/session/manage.go   // session list, rename, delete, id validation
+internal/session/team.go     // shared team task board (team/tasks.json)
+internal/session/team_mailbox.go // named members & direct mailbox (team/members.json, mailbox/*.jsonl)
 internal/config/config.go    // JSON config file: providers, models, merge (stdlib only)
 internal/skills/skills.go    // .agents/skills/*/SKILL.md discovery & reference loader
 internal/plugins/plugins.go  // JS plugin discovery, registry, handler calls (moejs)
