@@ -27,6 +27,7 @@ const investigationArg = "--internal-foreground-investigation"
 type investigationSpec struct {
 	Family, TranscriptID, Root, GuidanceID string
 	Writable                               bool   `json:",omitempty"`
+	Profile                                string `json:",omitempty"`
 	WorktreeRoot                           string `json:",omitempty"`
 	SandboxBin                             string `json:",omitempty"`
 	Untrusted, Sandbox, ImageInput         bool
@@ -220,12 +221,7 @@ func (p *investigationPeer) run(ctx context.Context, s *investigationSpec) (resu
 	} else {
 		p.reviewer = s.Client.CloneWithCacheKey(approvalReviewCacheKey(s.Client.PromptCacheKey))
 	}
-	defs := investigationTools(s.Tools)
-	prompt := investigationPrompt(defs)
-	if s.Writable {
-		defs = writableSubtaskTools(s.Tools)
-		prompt = writableSubtaskPrompt(defs)
-	}
+	defs, prompt, _ := subtaskToolsAndPrompt(s.Profile, s.Writable, s.Tools)
 	c := &Config{
 		worker: p, selectedModel: s.SelectedModel, Client: s.Client, Exec: executor, Session: store,
 		Tools: defs, System: prompt,

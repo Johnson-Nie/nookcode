@@ -1,6 +1,7 @@
 package session
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/rand"
 	"encoding/json"
@@ -216,6 +217,101 @@ func checkRootRegularOrMissing(root *os.Root, name, label string) (os.FileInfo, 
 		return nil, fmt.Errorf("%s %s is not a regular file", label, name)
 	}
 	return info, nil
+}
+
+// LoadSubtaskHistory reads the conversation messages from an earlier subtask
+// transcript belonging to this session's output family. It accepts either a
+// bare subtask ID (subtask-...) or a transcript path under the family's
+// subtasks directory. Internal control records (header, thinking, finalization)
+// are omitted so callers can seed a follow-up subtask transcript safely.
+func (s *Store) LoadSubtaskHistory(ref string) ([]llm.Message, error) {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return nil, errors.New("subtask resume reference is empty")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.file == nil {
+		return nil, os.ErrClosed
+	}
+	base := ref
+	if strings.ContainsRune(ref, filepath.Separator) || (filepath.Separator != '/' && strings.ContainsRune(ref, '/')) {
+		base = filepath.Base(ref)
+		dirPath := filepath.Join(s.familyDirLocked(), subtaskDir)
+		if filepath.Clean(ref) != filepath.Join(dirPath, base) {
+			return nil, errors.New("subtask resume path is outside this session's subtasks directory")
+		}
+	}
+	name := base
+	if filepath.Ext(name) == "" {
+		name += ".jsonl"
+	} else if filepath.Ext(name) != ".jsonl" {
+		return nil, errors.New("invalid subtask resume reference")
+	}
+	id := strings.TrimSuffix(name, ".jsonl")
+	if ValidateSessionID(id) != nil || !strings.HasPrefix(id, "subtask-") {
+		return nil, errors.New("invalid subtask resume identity")
+	}
+
+	family, _, err := s.openFamilyRootLocked(false)
+	if err != nil {
+		return nil, fmt.Errorf("open subtask family: %w", err)
+	}
+	defer family.Close()
+	dir, err := openSessionChildDirRoot(family, subtaskDir, false)
+	if err != nil {
+		return nil, fmt.Errorf("open subtasks directory: %w", err)
+	}
+	defer dir.Close()
+	info, err := checkRootRegularOrMissing(dir, name, "subtask transcript")
+	if err != nil {
+		return nil, err
+	}
+	if info == nil {
+		return nil, fmt.Errorf("subtask transcript %q not found", id)
+	}
+	f, err := dir.OpenFile(name, os.O_RDONLY|metadataReadFlags, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !os.SameFile(info, opened) {
+		return nil, errors.New("subtask transcript changed while opening")
+	}
+	if err := checkTranscriptLinks(f); err != nil {
+		return nil, err
+	}
+
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 64*1024), maxRecordBytes)
+	var history []llm.Message
+	first := true
+	for scanner.Scan() {
+		line := bytes.TrimSpace(scanner.Bytes())
+		if len(line) == 0 {
+			continue
+		}
+		if first {
+			first = false
+			continue // skip session header
+		}
+		var m llm.Message
+		if err := json.Unmarshal(line, &m); err != nil {
+			continue
+		}
+		switch m.Role {
+		case "user", "assistant", "tool":
+			history = append(history, m)
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, fmt.Errorf("read subtask transcript %q: %w", id, err)
+	}
+	return history, nil
 }
 
 // finalizedSubtask runs under the parent's output-family lease and management

@@ -16,9 +16,40 @@ import (
 
 var (
 	maxSubtaskSteps         = 8
+	maxReviewerSubtaskSteps = 12
 	maxWritableSubtaskSteps = 20
 	subtaskTimeout          = 5 * time.Minute
 )
+
+const (
+	delegateProfileExplore  = "explore"
+	delegateProfileReviewer = "reviewer"
+	delegateProfileCoder    = "coder"
+)
+
+func resolveDelegateProfile(profile string, writable bool) (string, error) {
+	profile = strings.TrimSpace(profile)
+	if profile == "" {
+		if writable {
+			return delegateProfileCoder, nil
+		}
+		return delegateProfileExplore, nil
+	}
+	switch profile {
+	case delegateProfileExplore, delegateProfileReviewer:
+		if writable {
+			return "", fmt.Errorf("profile %q is read-only and cannot be used with writable=true", profile)
+		}
+		return profile, nil
+	case delegateProfileCoder:
+		if !writable {
+			return "", fmt.Errorf("profile %q requires writable=true", profile)
+		}
+		return profile, nil
+	default:
+		return "", fmt.Errorf("unknown delegate profile %q", profile)
+	}
+}
 
 var errSubtaskApprovalUnavailable = errors.New("subtask approval unavailable")
 
@@ -63,6 +94,34 @@ func writableSubtaskTools(offered []llm.ToolDef) []llm.ToolDef {
 	return defs
 }
 
+func reviewerPrompt(defs []llm.ToolDef) string {
+	return formatSubtaskPrompt("Conduct a read-only code review within the parent's workspace. Follow applicable project guidance and approval requirements. Focus on concrete bugs, regressions, edge cases, and missing tests. Cite exact file paths, line numbers, and symbols. Do not modify files; separate confirmed issues from open questions.", defs)
+}
+
+func reviewerTools(offered []llm.ToolDef) []llm.ToolDef {
+	var defs []llm.ToolDef
+	for _, def := range offered {
+		switch def.Function.Name {
+		case "read", "grep", "glob", "lsp", tools.GuidanceTool, tools.GitStatusTool:
+			defs = append(defs, def)
+		}
+	}
+	return defs
+}
+
+func subtaskToolsAndPrompt(profile string, writable bool, offered []llm.ToolDef) ([]llm.ToolDef, string, int) {
+	if writable || profile == delegateProfileCoder {
+		defs := writableSubtaskTools(offered)
+		return defs, writableSubtaskPrompt(defs), maxWritableSubtaskSteps
+	}
+	if profile == delegateProfileReviewer {
+		defs := reviewerTools(offered)
+		return defs, reviewerPrompt(defs), maxReviewerSubtaskSteps
+	}
+	defs := investigationTools(offered)
+	return defs, investigationPrompt(defs), maxSubtaskSteps
+}
+
 func subtaskCacheKey(parentKey, childID string) string {
 	parentKey = strings.TrimSpace(parentKey)
 	childID = strings.TrimSpace(childID)
@@ -75,17 +134,15 @@ func subtaskCacheKey(parentKey, childID string) string {
 	return parentKey + ":" + childID
 }
 
-func (c *Config) investigationSpec(store *session.Store, inv llm.ToolInvocation, history []llm.Message, intent approvalIntent, wt *worktreeHandle) (*investigationSpec, error) {
+func (c *Config) investigationSpec(store *session.Store, inv llm.ToolInvocation, history []llm.Message, intent approvalIntent, wt *worktreeHandle, profile string) (*investigationSpec, error) {
+	if c.Session == nil {
+		return nil, errors.New("investigation requires a parent session")
+	}
 	if c.Client == nil {
 		return nil, errors.New("investigation requires a configured provider")
 	}
 	writable := wt != nil
-	steps := maxSubtaskSteps
-	offeredTools := investigationTools(c.Tools)
-	if writable {
-		steps = maxWritableSubtaskSteps
-		offeredTools = writableSubtaskTools(c.Tools)
-	}
+	offeredTools, _, steps := subtaskToolsAndPrompt(profile, writable, c.Tools)
 	if limit, limited := c.EffectiveMaxSteps(); limited {
 		steps = min(steps, limit)
 	}
@@ -93,7 +150,7 @@ func (c *Config) investigationSpec(store *session.Store, inv llm.ToolInvocation,
 	reviewerClient := c.Client.CloneWithCacheKey(approvalReviewCacheKey(c.Client.PromptCacheKey))
 	s := &investigationSpec{
 		Family: c.Session.OutputID(), TranscriptID: store.ID, Root: c.Exec.Root,
-		Writable: writable, SandboxBin: c.Exec.BwrapPath,
+		Writable: writable, Profile: profile, SandboxBin: c.Exec.BwrapPath,
 		Sandbox: c.Exec.Sandbox, Untrusted: c.Exec.UntrustedWorkspace, ImageInput: c.Exec.ImageInput,
 		Client: childClient, Reviewer: reviewerClient, Tools: offeredTools, History: history, Invocation: inv, Intent: intent,
 		MaxSteps: steps, ContextLimit: c.ContextLimit, Attempts: c.MaxLLMAttempts,
@@ -189,15 +246,21 @@ func (c *Config) delegate(ctx context.Context, inv llm.ToolInvocation, argsJSON 
 	var args struct {
 		Task         string `json:"task"`
 		Context      string `json:"context"`
+		Profile      string `json:"profile"`
 		Background   bool   `json:"background"`
 		Writable     bool   `json:"writable"`
 		KeepWorktree bool   `json:"keep_worktree"`
+		Resume       string `json:"resume"`
 	}
 	if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
 		return res, nil, false, nil, err
 	}
 	if strings.TrimSpace(args.Task) == "" {
 		return res, nil, false, nil, errors.New("delegate requires a non-empty task")
+	}
+	profile, err := resolveDelegateProfile(args.Profile, args.Writable)
+	if err != nil {
+		return res, nil, false, nil, err
 	}
 	if args.KeepWorktree && !args.Writable {
 		return res, nil, false, nil, errors.New("keep_worktree requires writable=true")
@@ -223,12 +286,20 @@ func (c *Config) delegate(ctx context.Context, inv llm.ToolInvocation, argsJSON 
 			wt.cleanup()
 		}
 	}()
+	var history []llm.Message
+	if strings.TrimSpace(args.Resume) != "" {
+		prior, err := c.Session.LoadSubtaskHistory(args.Resume)
+		if err != nil {
+			return res, nil, false, nil, fmt.Errorf("resume subtask: %w", err)
+		}
+		history = append(history, prior...)
+	}
 	store, err := c.Session.NewSubtask()
 	if err != nil {
 		err = fmt.Errorf("create subtask transcript: %w", err)
 		return res, nil, false, err, err
 	}
-	history := []llm.Message{{Role: "user", Kind: "task", Content: args.Task}}
+	history = append(history, llm.Message{Role: "user", Kind: "task", Content: args.Task})
 	if args.Context != "" {
 		history = append(history, llm.Message{Role: "user", Kind: "subtask_context", Content: args.Context})
 	}
@@ -242,7 +313,7 @@ func (c *Config) delegate(ctx context.Context, inv llm.ToolInvocation, argsJSON 
 		res, stop, toolErr := c.finishUnavailable(ctx, store, inv, argsJSON, choice, resolveErr)
 		return res, nil, false, stop, toolErr
 	}
-	spec, specErr := c.investigationSpec(store, inv, history, intent, wt)
+	spec, specErr := c.investigationSpec(store, inv, history, intent, wt, profile)
 	model := c
 	if spec != nil {
 		model = applyInvestigation(spec, c, choice)
