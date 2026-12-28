@@ -182,7 +182,7 @@ func (c *Config) waitForeground(ctx context.Context, d *delegation) (subtaskComp
 	}
 }
 
-func (c *Config) delegate(ctx context.Context, inv llm.ToolInvocation, intent approvalIntent, total *llm.Usage) (res tools.ToolResult, background *delegation, promoted bool, stopParent, toolErr error) {
+func (c *Config) delegate(ctx context.Context, inv llm.ToolInvocation, argsJSON string, intent approvalIntent, total *llm.Usage) (res tools.ToolResult, background *delegation, promoted bool, stopParent, toolErr error) {
 	if c.Session == nil || c.Exec == nil {
 		return res, nil, false, nil, errors.New("delegation requires a workspace and a parent session")
 	}
@@ -193,8 +193,11 @@ func (c *Config) delegate(ctx context.Context, inv llm.ToolInvocation, intent ap
 		Writable     bool   `json:"writable"`
 		KeepWorktree bool   `json:"keep_worktree"`
 	}
-	if err := json.Unmarshal([]byte(inv.Arguments), &args); err != nil {
+	if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
 		return res, nil, false, nil, err
+	}
+	if strings.TrimSpace(args.Task) == "" {
+		return res, nil, false, nil, errors.New("delegate requires a non-empty task")
 	}
 	if args.KeepWorktree && !args.Writable {
 		return res, nil, false, nil, errors.New("keep_worktree requires writable=true")
@@ -236,7 +239,7 @@ func (c *Config) delegate(ctx context.Context, inv llm.ToolInvocation, intent ap
 	}
 	choice, resolveErr := c.resolveInvestigation()
 	if resolveErr != nil || choice.reason != "" {
-		res, stop, toolErr := c.finishUnavailable(ctx, store, inv, choice, resolveErr)
+		res, stop, toolErr := c.finishUnavailable(ctx, store, inv, argsJSON, choice, resolveErr)
 		return res, nil, false, stop, toolErr
 	}
 	spec, specErr := c.investigationSpec(store, inv, history, intent, wt)

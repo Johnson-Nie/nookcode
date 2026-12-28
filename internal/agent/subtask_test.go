@@ -586,3 +586,105 @@ func TestSubtaskIsolatesPromptCacheAndPreservesParentTrace(t *testing.T) {
 		t.Fatalf("subtask clobbered parent previousTrace: %+v", parentTraces)
 	}
 }
+
+func TestDelegateViaToolCallProxyUnwrapsArgsAndPreservesWireFormat(t *testing.T) {
+	c := subtaskConfig(t)
+	c.Tools, c.DeferredTools = PartitionDeferredTools(ToolDefs(), nil)
+	const wantTask = "find sky blue references"
+	const wantContext = "check theme palette"
+	proxyArgs, err := json.Marshal(map[string]any{
+		"name": tools.DelegateTool,
+		"arguments": map[string]any{
+			"task":    wantTask,
+			"context": wantContext,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var calls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		calls++
+		switch calls {
+		case 1:
+			fmt.Fprint(w, toolCallSSE("proxy-del", tools.ToolCallTool, string(proxyArgs)))
+		case 2:
+			fmt.Fprint(w, textSSE("found sky blue"))
+		default:
+			fmt.Fprint(w, textSSE("parent done"))
+		}
+	}))
+	defer srv.Close()
+	c.Client = &llm.Client{BaseURL: srv.URL, APIKey: "fake", Model: "mock", API: "chat"}
+
+	var transcriptPath string
+	c.OnEvent = func(e Event) {
+		if e.Kind == EventSubtaskStarted {
+			transcriptPath = e.ToolOutputFile
+		}
+	}
+
+	text, _, err := c.Run(context.Background(), []llm.Message{{Role: "user", Content: "investigate sky blue"}})
+	if err != nil || text != "parent done" {
+		t.Fatalf("Run = (%q, err=%v)", text, err)
+	}
+	if transcriptPath == "" {
+		t.Fatal("expected subtask transcript path from EventSubtaskStarted")
+	}
+
+	// Verify the subtask transcript received the unwrapped task and context.
+	data, err := os.ReadFile(transcriptPath)
+	if err != nil {
+		t.Fatalf("ReadFile(%q): %v", transcriptPath, err)
+	}
+	var gotTask, gotContext string
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		var m llm.Message
+		if err := json.Unmarshal([]byte(line), &m); err != nil {
+			continue
+		}
+		switch m.Kind {
+		case "task":
+			gotTask = m.Content
+		case "subtask_context":
+			gotContext = m.Content
+		}
+	}
+	if gotTask != wantTask || gotContext != wantContext {
+		t.Fatalf("subtask input = (task=%q, context=%q), want (%q, %q)", gotTask, gotContext, wantTask, wantContext)
+	}
+
+	// Verify the parent session preserved the tool_call proxy wire format.
+	parentMsgs, err := c.Session.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundProxy := false
+	for _, m := range parentMsgs {
+		for _, tc := range m.ToolCalls {
+			if tc.ID == "proxy-del" {
+				foundProxy = true
+				if tc.Function.Name != tools.ToolCallTool || tc.Function.Arguments != string(proxyArgs) {
+					t.Fatalf("parent wire call mutated: name=%q args=%s", tc.Function.Name, tc.Function.Arguments)
+				}
+			}
+		}
+	}
+	if !foundProxy {
+		t.Fatal("parent proxy tool call not found in session")
+	}
+}
+
+func TestDelegateRejectsEmptyTask(t *testing.T) {
+	c := subtaskConfig(t)
+	_, _, _, _, err := c.delegate(context.Background(), llm.ToolInvocation{
+		ID:        "inv-empty-task",
+		ToolName:  tools.DelegateTool,
+		Arguments: `{"task":"   ","context":""}`,
+	}, `{"task":"   ","context":""}`, approvalIntent{}, &llm.Usage{})
+	if err == nil || !strings.Contains(err.Error(), "non-empty task") {
+		t.Fatalf("expected non-empty task error, got: %v", err)
+	}
+}

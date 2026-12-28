@@ -236,7 +236,7 @@ func applyInvestigation(s *investigationSpec, parent *Config, choice investigati
 	return &Config{Client: s.Client}
 }
 
-func (c *Config) finishUnavailable(ctx context.Context, store *session.Store, inv llm.ToolInvocation, choice investigationChoice, resolveErr error) (tools.ToolResult, error, error) {
+func (c *Config) finishUnavailable(ctx context.Context, store *session.Store, inv llm.ToolInvocation, argsJSON string, choice investigationChoice, resolveErr error) (tools.ToolResult, error, error) {
 	reason, detail := choice.reason, choice.detail
 	if resolveErr != nil {
 		reason, detail = "error", resolveErr.Error()
@@ -247,7 +247,7 @@ func (c *Config) finishUnavailable(ctx context.Context, store *session.Store, in
 		if detail != "" {
 			hookErr = errors.New(detail)
 		}
-		detail = strings.ToValidUTF8(c.Exec.Plugins.RunToolResultHooks(ctx, inv.ToolName, inv.Arguments, detail, hookErr), "\uFFFD")
+		detail = strings.ToValidUTF8(c.Exec.Plugins.RunToolResultHooks(ctx, tools.DelegateTool, argsJSON, detail, hookErr), "\uFFFD")
 	}
 	report := session.SubtaskResult{
 		Status: "failed", Reason: reason, Provider: choice.provider, Model: choice.model,
