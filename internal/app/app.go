@@ -65,6 +65,8 @@ type App struct {
 	// toolMode is the loop's active tool policy (agent.ToolModeDefault
 	// or ToolModePlan — NOT Cfg.Mode, the approval mode).
 	toolMode agent.ToolMode
+	// teamMode tracks whether opt-in team coordination tools are loaded.
+	teamMode bool
 	// allTools is the full immutable tool list kept stable on Cfg.Tools across mode switches.
 	allTools []llm.ToolDef
 	// pendingReminder is a reminder for the next turn snapshot set by a mode switch.
@@ -236,6 +238,39 @@ func (a *App) ToolMode() agent.ToolMode {
 		return agent.ToolModeDefault
 	}
 	return a.toolMode
+}
+
+// TeamMode reports whether opt-in team coordination tools are currently loaded.
+func (a *App) TeamMode() bool {
+	return a != nil && a.teamMode
+}
+
+func isTeamToolName(name string) bool {
+	switch name {
+	case tools.TeamTaskTool, tools.TeamSendTool, tools.TeamMailboxTool, tools.TeamStatusTool:
+		return true
+	default:
+		return false
+	}
+}
+
+// SetTeamMode dynamically attaches or detaches tools.TeamToolDefs() so normal
+// single-agent sessions pay zero token/context overhead until /team on (or -team).
+func (a *App) SetTeamMode(enabled bool) {
+	if a == nil || a.teamMode == enabled {
+		return
+	}
+	a.teamMode = enabled
+	filtered := slices.DeleteFunc(slices.Clone(a.allTools), func(d llm.ToolDef) bool {
+		return isTeamToolName(d.Function.Name)
+	})
+	if enabled {
+		filtered = append(filtered, tools.TeamToolDefs()...)
+	}
+	a.allTools = filtered
+	if a.Cfg != nil {
+		a.Cfg.Tools = a.allTools
+	}
 }
 
 // SetToolMode switches the loop's tool policy between turns while keeping Cfg.Tools immutable.

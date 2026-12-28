@@ -424,6 +424,10 @@ func SetupContext(ctx context.Context, p Params) (*App, error) {
 		a.allTools, deferredTools = agent.PartitionDeferredToolsWithCore(a.allTools, cfg.CoreTools, cfg.EagerTools)
 		system += agent.BuildDeferredDirectory(deferredTools)
 	}
+	if p.Team {
+		a.teamMode = true
+		a.allTools = append(a.allTools, tools.TeamToolDefs()...)
+	}
 	contextLimit := resolveContextLimit(p.ContextLimit, rp.model, cfg)
 	a.ContextLimit = contextLimit
 	a.Cfg = &agent.Config{

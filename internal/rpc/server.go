@@ -277,7 +277,7 @@ func (s *Server) handleLine(line string) {
 			return
 		}
 		s.respond(req, steerSubResponse{Steered: s.app.Cfg.SteerSubtask(req.InvocationID, req.Message)}, nil)
-	case "get_state", "status", "help", "usage", "jobs", "todos", "list_sessions", "search_sessions", "list_trash", "list_plugins", "list_models", "list_skills", "history":
+	case "get_state", "status", "help", "usage", "jobs", "todos", "team_status", "list_sessions", "search_sessions", "list_trash", "list_plugins", "list_models", "list_skills", "history":
 		s.handleQuery(req)
 	case "prompt":
 		s.handlePrompt(req)
@@ -287,7 +287,7 @@ func (s *Server) handleLine(line string) {
 		s.handleSteerPrompt(req)
 	case "set_approval_mode":
 		s.handleSetApprovalMode(req)
-	case "clear", "compact", "new_session", "skill", "quit", "attach_image", "list_pending_images", "attach_file", "list_pending_files", "set_model", "rename_session", "resume_session", "delete_session", "restore_trash", "purge_trash", "purge_expired_trash", "set_tool_mode", "undo", "rollback", "prune_artifacts", "stop_job", "export", "command", "reload_plugins":
+	case "clear", "compact", "new_session", "skill", "quit", "attach_image", "list_pending_images", "attach_file", "list_pending_files", "set_model", "rename_session", "resume_session", "delete_session", "restore_trash", "purge_trash", "purge_expired_trash", "set_tool_mode", "set_team_mode", "undo", "rollback", "prune_artifacts", "stop_job", "export", "command", "reload_plugins":
 		s.enqueue(req, workControl)
 	default:
 		s.respond(req, nil, fmt.Errorf("unknown request type %q", req.Type))

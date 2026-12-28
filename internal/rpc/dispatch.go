@@ -63,6 +63,8 @@ func slashToRequest(id string, cmd app.SlashCommand) Request {
 		ctrl.Provider, ctrl.Model = app.SplitModelArg(cmd.Arg)
 	case "set_approval_mode":
 		ctrl.Mode = cmd.Arg
+	case "set_team_mode":
+		ctrl.Mode = cmd.Arg
 	case "resume_session":
 		ctrl.Session = cmd.Arg
 	case "rename_session":
@@ -139,6 +141,20 @@ func (s *Server) handleQuery(req Request) {
 		s.respond(req, struct {
 			Todos []tools.TodoItem `json:"todos"`
 		}{Todos: items}, nil)
+	case "team_status":
+		if s.app == nil || s.app.Cfg == nil {
+			s.respond(req, nil, fmt.Errorf("team_status requires an active session"))
+			return
+		}
+		report, err := s.app.Cfg.CheckTeamHealth(0)
+		if err != nil {
+			s.respond(req, nil, err)
+			return
+		}
+		s.respond(req, struct {
+			TeamMode bool                   `json:"team_mode"`
+			Health   agent.TeamHealthReport `json:"health"`
+		}{TeamMode: s.app.TeamMode(), Health: report}, nil)
 	case "list_sessions":
 		list, err := session.List()
 		if err != nil {
@@ -459,6 +475,20 @@ func (s *Server) execControl(ctx context.Context, req Request) (data any, refres
 			return nil, false, err
 		}
 		return toolModeResponse{ToolMode: string(s.app.ToolMode())}, true, nil
+	case "set_team_mode":
+		var enabled bool
+		switch strings.ToLower(strings.TrimSpace(req.Mode)) {
+		case "on", "true", "1", "enable", "enabled":
+			enabled = true
+		case "off", "false", "0", "disable", "disabled":
+			enabled = false
+		default:
+			return nil, false, fmt.Errorf("set_team_mode requires mode on or off (got %q)", req.Mode)
+		}
+		s.app.SetTeamMode(enabled)
+		return struct {
+			TeamMode bool `json:"team_mode"`
+		}{TeamMode: s.app.TeamMode()}, true, nil
 	case "quit":
 		if err := s.app.Close(); err != nil {
 			return nil, false, err

@@ -41,6 +41,7 @@ type CommonFlags struct {
 	CtxLimit       *int
 	Deny           *bool
 	Sandbox        *bool
+	Team           *bool
 	BashTO         *int
 	BgThresh       *int
 	BgMaxLifetime  *int
@@ -65,6 +66,7 @@ func RegisterCommonFlags(fs *flag.FlagSet) *CommonFlags {
 		CtxLimit:       fs.Int("context-limit", 0, "context window in tokens for the compaction trigger (default: env OPENAI_CONTEXT_LIMIT, model contextWindow, config contextLimit, or 128000)"),
 		Deny:           fs.Bool("deny-instead-of-prompt", false, "refuse tool calls that need approval (also env OPENAI_DENY_INSTEAD_OF_PROMPT=1)"),
 		Sandbox:        fs.Bool("sandbox", false, "run bash calls under bwrap (bubblewrap): the workspace is the only writable directory (also env NOOK_SANDBOX=1 or config sandbox)"),
+		Team:           fs.Bool("team", false, "enable opt-in team coordination tools (team_task, team_send, team_mailbox, team_status)"),
 		BashTO:         fs.Int("bash-timeout", 0, "default bash timeout in seconds (default 120, or env OPENAI_BASH_TIMEOUT_SECONDS)"),
 		BgThresh:       fs.Int("bg-threshold", -1, "seconds a bash call runs before it is backgrounded (-1 = env OPENAI_BG_THRESHOLD_SECONDS or 120s default, 0 = never)"),
 		BgMaxLifetime:  fs.Int("bg-max-lifetime", -1, "max lifetime in seconds for background:true jobs without a per-call timeout (-1 = env OPENAI_BACKGROUND_MAX_LIFETIME_SECONDS, config, or 7200s default, 0 = unlimited)"),
@@ -91,6 +93,7 @@ func (cf *CommonFlags) Params() Params {
 		SessionID:                    *cf.SessionID,
 		DenyInsteadOfPrompt:          *cf.Deny,
 		Sandbox:                      *cf.Sandbox,
+		Team:                         *cf.Team,
 		BashTimeoutSeconds:           *cf.BashTO,
 		BackgroundThresholdSeconds:   *cf.BgThresh,
 		BackgroundMaxLifetimeSeconds: BackgroundMaxLifetimeSecondsFromFlag(*cf.BgMaxLifetime),
@@ -127,6 +130,8 @@ type Params struct {
 	// Sandbox runs bash calls under bwrap (opt-in): the workspace
 	// root is the only writable directory.
 	Sandbox bool
+	// Team enables opt-in team coordination tools at startup (-team flag).
+	Team bool
 	// BashTimeoutSeconds overrides the default 120s bash timeout
 	// (0 = default, or OPENAI_BASH_TIMEOUT_SECONDS).
 	BashTimeoutSeconds int

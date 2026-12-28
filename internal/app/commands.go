@@ -60,6 +60,7 @@ var builtinSlashCommands = []SlashCommandSpec{
 	{Name: "/skill", Usage: "/skill:<name>", Description: "Load a discovered skill into the session", TakesArg: true, RPCType: "skill", Kind: SlashControl},
 	{Name: "/plugins", Usage: "/plugins", Description: "List loaded JS plugins", RPCType: "list_plugins", Kind: SlashReadOnly},
 	{Name: "/todo", Aliases: []string{"/todos"}, Usage: "/todo", Description: "Show the current session's task checklist", RPCType: "todos", Kind: SlashReadOnly},
+	{Name: "/team", Usage: "/team [on|off|status]", Description: "Toggle opt-in team mode or inspect team health", Subcommands: []string{"on", "off", "status"}, TakesArg: true, RPCType: "team_status", Kind: SlashReadOnly},
 	{Name: "/jobs", Usage: "/jobs [stop <id>]", Description: "List or stop background bash jobs", Subcommands: []string{"stop", "kill"}, TakesArg: true, RPCType: "jobs", Kind: SlashReadOnly},
 	{Name: "/usage", Usage: "/usage", Description: "Show session and current-run token totals", RPCType: "usage", Kind: SlashReadOnly},
 	{Name: "/undo", Usage: "/undo", Description: "Revert file edits made during the last turn", RPCType: "undo", Kind: SlashControl},
@@ -116,6 +117,15 @@ func ParseSlashCommand(line string) (SlashCommand, bool) {
 			return SlashCommand{Name: "/permissions", RPCType: "get_state", Kind: SlashReadOnly}, true
 		}
 		return SlashCommand{Name: "/permissions", Arg: arg, RPCType: "set_approval_mode", Kind: SlashImmediate}, true
+	case "/team":
+		switch strings.ToLower(arg) {
+		case "", "status":
+			return SlashCommand{Name: "/team", Subcommand: "status", RPCType: "team_status", Kind: SlashReadOnly}, true
+		case "on", "off":
+			return SlashCommand{Name: "/team", Subcommand: strings.ToLower(arg), Arg: strings.ToLower(arg), RPCType: "set_team_mode", Kind: SlashControl}, true
+		default:
+			return SlashCommand{Name: "/team", RPCType: "team_status", Kind: SlashReadOnly, UsageErr: "Usage: /team [on|off|status]"}, true
+		}
 	case "/attach":
 		if arg == "" {
 			return SlashCommand{Name: "/attach", RPCType: "list_pending_files", Kind: SlashControl}, true
@@ -398,6 +408,28 @@ func (r *Runner) handleSlashCommand(ctx context.Context, line string) (quit, han
 			r.Print("[error] %v", err)
 		} else {
 			r.Print("Approval mode set to %s.", cmd.Arg)
+		}
+	case "/team":
+		switch cmd.Subcommand {
+		case "on":
+			r.App.SetTeamMode(true)
+			r.Print("Team mode enabled (tools: team_task, team_send, team_mailbox, team_status).")
+		case "off":
+			r.App.SetTeamMode(false)
+			if report, err := r.App.Cfg.CheckTeamHealth(0); err == nil && len(report.PendingWorktrees) > 0 {
+				r.Print("Team mode disabled. Warning: %d completed task(s) still have worktrees pending accept/discard: %s", len(report.PendingWorktrees), strings.Join(report.PendingWorktrees, ", "))
+			} else {
+				r.Print("Team mode disabled.")
+			}
+		default:
+			report, err := r.App.Cfg.CheckTeamHealth(0)
+			if err != nil {
+				r.Print("[error] %v", err)
+			} else {
+				r.Print("Team mode: %v | tasks: pending=%d in_progress=%d completed=%d accepted=%d discarded=%d blocked=%d | stalled=%d pending_worktrees=%d deadlock=%v",
+					r.App.TeamMode(), report.Tasks.Pending, report.Tasks.InProgress, report.Tasks.Completed, report.Tasks.Accepted, report.Tasks.Discarded, report.Tasks.Blocked,
+					len(report.StalledMembers), len(report.PendingWorktrees), report.BlockedDeadlock)
+			}
 		}
 	case "/help":
 		r.printHelp()
