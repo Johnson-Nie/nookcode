@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"nook/internal/textutil"
@@ -21,10 +22,48 @@ const (
 )
 
 type worktreeHandle struct {
+	id       string
 	repoRoot string
 	tmpBase  string
 	dir      string
 	keep     bool
+}
+
+type worktreeRegistry struct {
+	mu   sync.Mutex
+	byID map[string]*worktreeHandle
+}
+
+func (r *worktreeRegistry) register(wt *worktreeHandle) {
+	if wt == nil || wt.id == "" {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.byID == nil {
+		r.byID = make(map[string]*worktreeHandle)
+	}
+	r.byID[wt.id] = wt
+}
+
+func (r *worktreeRegistry) take(id string) (*worktreeHandle, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	wt, ok := r.byID[id]
+	if ok {
+		delete(r.byID, id)
+	}
+	return wt, ok
+}
+
+func (r *worktreeRegistry) list() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]string, 0, len(r.byID))
+	for id := range r.byID {
+		out = append(out, id)
+	}
+	return out
 }
 
 func runGit(ctx context.Context, dir string, args ...string) (string, error) {
@@ -73,6 +112,7 @@ func createWorktree(ctx context.Context, workspaceRoot string, keep bool) (*work
 		canonical = resolved
 	}
 	return &worktreeHandle{
+		id:       filepath.Base(tmpBase),
 		repoRoot: repoRoot,
 		tmpBase:  tmpBase,
 		dir:      canonical,
@@ -86,6 +126,9 @@ func (w *worktreeHandle) summary(ctx context.Context) string {
 	}
 	var b strings.Builder
 	b.WriteString("[Worktree Summary]\n")
+	if w.id != "" {
+		fmt.Fprintf(&b, "Worktree ID: %s\n", w.id)
+	}
 	if w.keep {
 		b.WriteString("Worktree (kept): ")
 		b.WriteString(w.dir)
@@ -135,6 +178,24 @@ func (w *worktreeHandle) cleanup() {
 	_, _ = runGit(ctx, w.repoRoot, "worktree", "remove", "--force", w.dir)
 	_ = os.RemoveAll(w.tmpBase)
 	_, _ = runGit(ctx, w.repoRoot, "worktree", "prune")
+}
+
+// cleanupWorktreeDir removes a previously created temp worktree directory after
+// verifying it lives under a gmh-worktree-* temp base directory.
+func cleanupWorktreeDir(repoRoot, wtDir string) bool {
+	if repoRoot == "" || wtDir == "" {
+		return false
+	}
+	base := filepath.Dir(filepath.Clean(wtDir))
+	if !strings.HasPrefix(filepath.Base(base), "gmh-worktree-") {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	_, _ = runGit(ctx, repoRoot, "worktree", "remove", "--force", wtDir)
+	_ = os.RemoveAll(base)
+	_, _ = runGit(ctx, repoRoot, "worktree", "prune")
+	return true
 }
 
 func mergeWorktreeSummary(answer, wtSummary string, maxBytes int) (string, bool) {

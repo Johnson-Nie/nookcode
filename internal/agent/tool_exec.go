@@ -82,6 +82,8 @@ func (t *taskRun) dispatchTool(toolCtx context.Context, tc *llm.ToolCall, argsJS
 		o.res, o.err = t.c.searchDeferredTools(argsJSON)
 	case tools.DelegateTool:
 		o.res, o.background, o.promoted, o.subtaskPersistErr, o.err = t.c.delegate(toolCtx, inv, argsJSON, t.reviewIntent, &t.total)
+	case tools.TeamTaskTool:
+		o.res, o.err = t.c.teamTask(argsJSON)
 	case "ask_user":
 		o.res.Text, o.humanAnswer, o.err = t.c.askUser(t.ctx, argsJSON)
 		if errors.Is(o.err, ErrApprovalDetached) || t.ctx.Err() != nil {

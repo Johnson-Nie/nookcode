@@ -199,6 +199,7 @@ type delegation struct {
 	inv     llm.ToolInvocation
 	ctx     context.Context
 	wt      *worktreeHandle
+	taskID  string
 }
 
 func isWritableDelegateArgs(argsJSON string) bool {
@@ -251,6 +252,7 @@ func (c *Config) delegate(ctx context.Context, inv llm.ToolInvocation, argsJSON 
 		Writable     bool   `json:"writable"`
 		KeepWorktree bool   `json:"keep_worktree"`
 		Resume       string `json:"resume"`
+		TaskID       string `json:"task_id"`
 	}
 	if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
 		return res, nil, false, nil, err
@@ -271,10 +273,12 @@ func (c *Config) delegate(ctx context.Context, inv llm.ToolInvocation, argsJSON 
 	if args.Background && c.background != nil && c.background.pending >= c.backgroundLimit() {
 		return res, nil, false, nil, fmt.Errorf("all %d background investigation slots are occupied", c.backgroundLimit())
 	}
+	taskID := strings.TrimSpace(args.TaskID)
+	keepWT := args.KeepWorktree || taskID != ""
 	var wt *worktreeHandle
 	if args.Writable {
 		var err error
-		wt, err = createWorktree(ctx, c.Exec.Root, args.KeepWorktree)
+		wt, err = createWorktree(ctx, c.Exec.Root, keepWT)
 		if err != nil {
 			return res, nil, false, nil, err
 		}
@@ -318,7 +322,7 @@ func (c *Config) delegate(ctx context.Context, inv llm.ToolInvocation, argsJSON 
 	if spec != nil {
 		model = applyInvestigation(spec, c, choice)
 	}
-	d := &delegation{parent: c, store: store, ctx: ctx, inv: inv, spec: spec, specErr: specErr, model: model, wt: wt}
+	d := &delegation{parent: c, store: store, ctx: ctx, inv: inv, spec: spec, specErr: specErr, model: model, wt: wt, taskID: taskID}
 	if args.Background {
 		cleanupOnEarlyExit = false
 		report := session.SubtaskResult{Status: "running", InvocationID: inv.ID, Transcript: store.Path}
@@ -389,10 +393,20 @@ func (d *delegation) run() subtaskCompletion {
 	report := result.Report
 	report.InvocationID, report.Transcript = inv.ID, d.store.Path
 	if d.wt != nil {
+		if d.wt.keep {
+			d.parent.worktrees.register(d.wt)
+		}
 		wtSummary := d.wt.summary(context.Background())
 		merged, truncated := mergeWorktreeSummary(report.Result, wtSummary, session.MaxSubtaskResultBytes)
 		report.Result = merged
 		report.Truncated = report.Truncated || truncated
+	}
+	if d.taskID != "" && d.parent != nil && d.parent.Session != nil {
+		var wtID, wtDir string
+		if d.wt != nil && d.wt.keep {
+			wtID, wtDir = d.wt.id, d.wt.dir
+		}
+		_, _ = d.parent.Session.CompleteTeamTask(d.taskID, inv.ID, report.Result, wtID, wtDir)
 	}
 	switch {
 	case report.Reason == "forced_stop", report.Reason == "approval_detached":

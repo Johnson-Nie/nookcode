@@ -46,6 +46,7 @@ type Config struct {
 	worker         *investigationPeer
 	selectedModel  bool // this child applied investigationModel
 	activeSubtasks activeSubtasks
+	worktrees      worktreeRegistry
 	background     *backgroundSubtasks
 	providerRelays providerRelaySlots
 	eventMu        sync.Mutex
