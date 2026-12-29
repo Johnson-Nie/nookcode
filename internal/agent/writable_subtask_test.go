@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -171,6 +172,68 @@ func TestWritableSubtaskKeepWorktree(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(repo, "kept.txt")); !os.IsNotExist(err) {
 		t.Fatalf("parent workspace must remain clean")
+	}
+	// Without a team task nothing else owns the kept worktree: it goes with the session.
+	c.ClearWorktrees()
+	if _, err := os.Stat(keptLine); !os.IsNotExist(err) {
+		t.Fatalf("kept worktree survived the session: %v", err)
+	}
+}
+
+// A writable child without a team task saves its full change set where the
+// parent can read it and apply it to the workspace.
+func TestWritableSubtaskSavesFullPatch(t *testing.T) {
+	repo := initTestGitRepo(t)
+	outDir := t.TempDir()
+	c := &Config{Exec: &tools.Executor{Root: repo, OutputDir: outDir}, Tools: ToolDefs(), Mode: approvalmode.Auto}
+	openSubtaskTestSession(t, c)
+
+	var receipt string
+	srv, _ := scriptedServer(t, func(i int, req scriptedRequest) (int, string) {
+		switch i {
+		case 0:
+			return 200, toolCallSSE("del-1", tools.DelegateTool, `{"task":"edit","context":"","writable":true}`)
+		case 1:
+			return 200, toolCallSSE("child-edit", "edit", `{"path":"hello.txt","oldText":"hello world","newText":"hello patch"}`)
+		case 2:
+			return 200, toolCallSSE("child-write", "write", `{"path":"added.txt","content":"new\n"}`)
+		case 3:
+			return 200, textSSE("done")
+		default:
+			receipt = req.body
+			return 200, textSSE("parent done")
+		}
+	})
+	defer srv.Close()
+	c.Client = &llm.Client{API: "chat", APIKey: "k", Provider: "p", Model: "m", BaseURL: srv.URL, MaxTokens: 128}
+	if _, _, err := c.Run(context.Background(), []llm.Message{{Role: "user", Content: "delegate"}}); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	var patchPath string
+	for _, m := range decodeSubtaskRequest(t, receipt).Messages {
+		var res session.SubtaskResult
+		if m.Role != "tool" || json.Unmarshal([]byte(m.Content), &res) != nil {
+			continue
+		}
+		for _, line := range strings.Split(res.Result, "\n") {
+			if rest, ok := strings.CutPrefix(line, "Full patch: "); ok {
+				patchPath, _, _ = strings.Cut(rest, " (")
+			}
+		}
+	}
+	if patchPath == "" || filepath.Dir(patchPath) != outDir {
+		t.Fatalf("receipt does not name a patch in the output dir: %s", receipt)
+	}
+	if info, err := os.Stat(patchPath); err != nil || (runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0) {
+		t.Fatalf("patch file missing or not private: %v %v", info, err)
+	}
+	if _, err := runGit(context.Background(), repo, "apply", patchPath); err != nil {
+		t.Fatalf("saved patch does not apply: %v", err)
+	}
+	got, _ := os.ReadFile(filepath.Join(repo, "hello.txt"))
+	added, _ := os.ReadFile(filepath.Join(repo, "added.txt"))
+	if string(got) != "hello patch\n" || string(added) != "new\n" {
+		t.Fatalf("applied patch content: hello=%q added=%q", got, added)
 	}
 }
 

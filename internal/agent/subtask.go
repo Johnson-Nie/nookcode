@@ -479,6 +479,15 @@ func (d *delegation) run() subtaskCompletion {
 	case errors.Is(cancelErr, context.DeadlineExceeded):
 		report.Status, report.Reason = "failed", "child_deadline"
 	}
+	if d.wt != nil && d.taskID == "" && d.parent != nil && d.parent.Exec != nil {
+		// Without a team task there is no accept step; save the full change
+		// set where the parent can read it, and track a kept worktree so it
+		// is removed with the session.
+		d.wt.savePatch(context.Background(), d.parent.Exec.OutputDir)
+		if d.wt.keep {
+			d.parent.keptWorktrees.register(d.wt)
+		}
+	}
 	baseResult, baseTruncated := report.Result, report.Truncated
 	withWorktreeSummary := func() (string, bool) {
 		if d.wt == nil {
