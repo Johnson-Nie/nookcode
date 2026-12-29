@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"nook/internal/llm"
@@ -189,6 +190,7 @@ type delegation struct {
 	specErr      error
 	model        *Config
 	posts        chan struct{}
+	nextPosts    atomic.Pointer[chan struct{}] // set when promoted to the background lane
 	inv          llm.ToolInvocation
 	ctx          context.Context
 	wt           *worktreeHandle
@@ -448,12 +450,13 @@ func (d *delegation) run() subtaskCompletion {
 		model = d.parent
 	}
 	host := investigationHost{
-		parent:  d.parent,
-		model:   model,
-		posts:   d.posts,
-		timeout: subtaskTimeout,
-		invID:   inv.ID,
-		steer:   d.parent.activeSubtasks.steerChannel(inv.ID),
+		parent:    d.parent,
+		model:     model,
+		posts:     d.posts,
+		nextPosts: &d.nextPosts,
+		timeout:   subtaskTimeout,
+		invID:     inv.ID,
+		steer:     d.parent.activeSubtasks.steerChannel(inv.ID),
 	}
 	if d.spec != nil && d.spec.Member != "" {
 		host.member = d.member

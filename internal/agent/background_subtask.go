@@ -240,6 +240,10 @@ func (c *Config) promoteRunningSubtask(d *delegation, doneCh <-chan subtaskCompl
 	if !c.activeSubtasks.markBackground(d.inv.ID) {
 		return false
 	}
+	if d.posts != nil {
+		lane := c.providerRelays.slots(true, limit)
+		d.nextPosts.Store(&lane)
+	}
 	if c.background == nil {
 		c.background = &backgroundSubtasks{done: make(chan subtaskCompletion, limit)}
 	}

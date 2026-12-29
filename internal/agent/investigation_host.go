@@ -26,7 +26,8 @@ type investigationHost struct {
 	pending       string
 	pendingClient *llm.Client
 	posts         chan struct{}
-	postReserved  bool // ownership transfers to the relay goroutine on dispatch
+	nextPosts     *atomic.Pointer[chan struct{}] // lane to use from the next dispatch on
+	postReserved  bool                           // ownership transfers to the relay goroutine on dispatch
 	timeout       time.Duration
 	timer         *activeDeadline
 	expired       atomic.Bool
