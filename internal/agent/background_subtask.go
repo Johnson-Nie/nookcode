@@ -3,6 +3,7 @@ package agent
 import (
 	"cmp"
 	"context"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -110,6 +111,20 @@ func (s *activeSubtasks) finish(id string) error {
 	child.cancel = nil
 	child.Status = "settling"
 	return err
+}
+
+// runningTranscript reports whether a live child writes the subtask
+// transcript named by ref (a subtask ID or transcript path).
+func (s *activeSubtasks) runningTranscript(ref string) bool {
+	name := strings.TrimSuffix(filepath.Base(ref), ".jsonl")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, child := range s.byID {
+		if strings.TrimSuffix(filepath.Base(child.Transcript), ".jsonl") == name {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *activeSubtasks) remove(id string) {
