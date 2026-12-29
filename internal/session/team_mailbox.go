@@ -293,7 +293,7 @@ func (s *Store) ReadTeamMailbox(name string) ([]TeamMessage, error) {
 
 // ReadTeamMailboxTail returns up to the most recent maxTeamMailboxMessages
 // messages fitting within maxTeamMailboxBytes, reporting truncated=true if
-// older (or oversized) entries were omitted.
+// older, oversized, or unparseable entries were omitted.
 func (s *Store) ReadTeamMailboxTail(name string) ([]TeamMessage, bool, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -360,7 +360,10 @@ func (s *Store) ReadTeamMailboxTail(name string) ([]TeamMessage, bool, error) {
 			}
 			var m TeamMessage
 			if err := json.Unmarshal(raw, &m); err != nil {
-				return fmt.Errorf("parse mailbox %s: %w", name, err)
+				// A torn or corrupt line (for example from a crash mid-append)
+				// must not hide every other message in the mailbox.
+				truncated = true
+				continue
 			}
 			sz := len(raw)
 			if sz > maxTeamMailboxBytes {

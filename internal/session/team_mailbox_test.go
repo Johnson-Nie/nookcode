@@ -143,3 +143,36 @@ func TestUpdateTeamMemberIfIgnoresStaleInvocation(t *testing.T) {
 		t.Fatalf("matching update not applied: %+v", m)
 	}
 }
+
+func TestReadTeamMailboxTailSkipsCorruptLine(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	s, err := New("team-mb-corrupt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, err := s.SendTeamMessage("lead", "worker", "first"); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(s.familyDirLocked(), teamDirName, teamMailboxDir, "worker.jsonl")
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(`{"from":"lead","to":"wor` + "\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SendTeamMessage("lead", "worker", "second"); err != nil {
+		t.Fatal(err)
+	}
+	msgs, truncated, err := s.ReadTeamMailboxTail("worker")
+	if err != nil {
+		t.Fatalf("corrupt line must not fail the read: %v", err)
+	}
+	if !truncated || len(msgs) != 2 || msgs[0].Body != "first" || msgs[1].Body != "second" {
+		t.Fatalf("expected both valid messages and truncated=true, got %+v truncated=%v", msgs, truncated)
+	}
+}
