@@ -197,8 +197,10 @@ echoed in the response):
 - With `"background":true`, a `delegate` call emits `subtask_started` and a
   `tool_end` launch acknowledgement with status `background`. Its later
   `subtask_done` event includes the same invocation and tool-call IDs,
-  `status`, `output_file` and the terminal receipt in `output` (in team mode the
-  receipt may include `team_hint`; see [usage](usage.md)). The parent
+  `status`, `output_file` and the terminal receipt in `output` (the receipt may include `report_file`, and in team
+  mode `team_hint`; see [usage](usage.md)). A running child's `message_parent`
+  call emits a `notice` event and adds a `subtask_message` user entry to the
+  parent transcript. The parent
   transcript contains one tool reply for the launch and a turn-internal user
   message of kind `subtask_result` for the finding. On resume, each previously
   committed finding is restored once. An unfinished invocation gets its own

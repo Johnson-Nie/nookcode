@@ -233,7 +233,11 @@ func applyInvestigation(s *investigationSpec, parent *Config, choice investigati
 	if parent != nil && parent.Client != nil {
 		parentKey = parent.Client.PromptCacheKey
 	}
-	s.Client = choice.client.CloneWithCacheKey(subtaskCacheKey(parentKey, s.TranscriptID))
+	cacheID := s.TranscriptID
+	if s.CacheID != "" {
+		cacheID = s.CacheID
+	}
+	s.Client = choice.client.CloneWithCacheKey(subtaskCacheKey(parentKey, cacheID))
 	if parent != nil && parent.Client != nil {
 		s.Reviewer = parent.Client.CloneWithCacheKey(approvalReviewCacheKey(parentKey))
 	} else {

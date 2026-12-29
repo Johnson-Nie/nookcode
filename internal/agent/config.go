@@ -48,7 +48,8 @@ type Config struct {
 	selectedModel  bool // this child applied investigationModel
 	activeSubtasks activeSubtasks
 	worktrees      worktreeRegistry
-	keptWorktrees  worktreeRegistry // keep_worktree without a team task; removed with the session
+	keptWorktrees  worktreeRegistry  // keep_worktree without a team task; removed with the session
+	childMsgs      childMessageQueue // messages from running children, drained at step boundaries
 	teamRuns       teamRuns
 	background     *backgroundSubtasks
 	providerRelays providerRelaySlots
@@ -286,6 +287,7 @@ func (c *Config) ResetSessionState() {
 	c.doomLoop = nil
 	c.worktrees.clear()
 	c.keptWorktrees.removeAll()
+	c.childMsgs.drain()
 	c.ResetPromptTokenState()
 	c.LastTerminalReason = ""
 	c.LastTaskOutcome = ""

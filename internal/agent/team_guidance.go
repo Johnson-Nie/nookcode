@@ -37,12 +37,35 @@ func teamChildPrompt(member, taskID string) string {
 // subtask transcript, so the child does not treat that run's plans as its
 // own assignment.
 func resumeNotice(ref string) llm.Message {
-	id := strings.TrimSuffix(filepath.Base(strings.TrimSpace(ref)), ".jsonl")
+	id := subtaskRefID(ref)
 	return llm.Message{Role: "user", Kind: "subtask_context", Content: fmt.Sprintf(
 		"[resume] The conversation before this task is the record of an earlier subtask run (%s), which has ended. "+
 			"Its plans are not assignments to you, and anything it was part-way through stopped when it ended. "+
 			"Follow the new task. Files may differ from what that record shows (a writable run starts from the parent's current files, "+
 			"so that run's edits are present only if they were applied); re-read files before you rely on or edit them.", id)}
+}
+
+// continueNotice follows a follow-up task sent to a finished child.
+func continueNotice(writable, sameWorktree bool) llm.Message {
+	text := "[follow-up] The parent is continuing the work in the conversation above; your earlier answer was delivered. " +
+		"Keep the findings and decisions above unless the new task changes them."
+	switch {
+	case writable && sameWorktree:
+		text += " You are in the same worktree, with your earlier edits in place."
+	case writable:
+		text += " Your earlier worktree was not kept, so this run starts from the parent's current files: your earlier edits are present only if the parent applied them. Re-read files before you edit them."
+	default:
+		text += " Files may have changed since; re-read them before you rely on them."
+	}
+	return llm.Message{Role: "user", Kind: "subtask_context", Content: text}
+}
+
+func subtaskRefID(ref string) string {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return ""
+	}
+	return strings.TrimSuffix(filepath.Base(ref), ".jsonl")
 }
 
 // teamWaitingHint names the lead's next actions when a delegation result is
