@@ -164,6 +164,9 @@ func (c *Config) investigationSpec(store *session.Store, inv llm.ToolInvocation,
 	if c.Exec.Guidance != nil {
 		s.GuidanceID = c.Exec.Guidance.FileID()
 	}
+	s.ShellHooks = c.Exec.Hooks.ToolHooks()
+	s.BashEnv, s.BashTimeout = c.Exec.BashEnv, c.Exec.BashTimeout
+	s.BashInline, s.BashHead, s.BashTail = c.Exec.BashOutputInlineMaxBytes, c.Exec.BashOutputHeadLines, c.Exec.BashOutputTailLines
 	if h := c.Client.HTTP; h != nil {
 		timeout := h.Timeout
 		s.HTTPTimeout = &timeout
