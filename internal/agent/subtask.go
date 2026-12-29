@@ -269,6 +269,9 @@ func (c *Config) delegate(ctx context.Context, inv llm.ToolInvocation, argsJSON 
 		if err := session.ValidateTeamMemberName(member); err != nil {
 			return res, nil, false, nil, err
 		}
+		if !toolOffered(c.Tools, tools.TeamSendTool) {
+			return res, nil, false, nil, errors.New("member requires team mode; omit member or turn team mode on")
+		}
 	}
 	if args.KeepWorktree && !args.Writable {
 		return res, nil, false, nil, errors.New("keep_worktree requires writable=true")
@@ -380,7 +383,7 @@ func (c *Config) delegate(ctx context.Context, inv llm.ToolInvocation, argsJSON 
 		return res, nil, false, stop, toolErr
 	}
 	spec, specErr := c.investigationSpec(store, inv, history, intent, wt, profile, pluginHooks, hooksErr)
-	if spec != nil && member != "" && toolOffered(c.Tools, tools.TeamSendTool) {
+	if spec != nil && member != "" {
 		spec.Member = member // team mode is on: give the member its mailbox tools
 	}
 	model := c

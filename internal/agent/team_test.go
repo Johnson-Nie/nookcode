@@ -705,3 +705,19 @@ func TestHandleMemberTeamRequiresMember(t *testing.T) {
 		t.Fatal("an unnamed child must not use team tools")
 	}
 }
+
+// Outside team mode a member name would only leave team state behind in a
+// session that has no team tools.
+func TestDelegateRejectsMemberOutsideTeamMode(t *testing.T) {
+	c := &Config{Exec: &tools.Executor{Root: t.TempDir()}, Tools: ToolDefs(), Mode: approvalmode.Auto}
+	openSubtaskTestSession(t, c)
+	inv := llm.ToolInvocation{ID: "inv-a", ToolCallID: "c1", ToolName: tools.DelegateTool}
+	_, _, _, _, err := c.delegate(context.Background(), inv, `{"task":"work","context":"","member":"alice"}`, approvalIntent{}, nil)
+	if err == nil || !strings.Contains(err.Error(), "team mode") {
+		t.Fatalf("expected team mode error, got %v", err)
+	}
+	members, err := c.Session.ListTeamMembers()
+	if err != nil || len(members) != 0 {
+		t.Fatalf("team members recorded outside team mode: %v %v", members, err)
+	}
+}
