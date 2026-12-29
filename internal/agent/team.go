@@ -198,7 +198,28 @@ func (c *Config) teamTask(argsJSON string) (tools.ToolResult, error) {
 	return tools.ToolResult{Text: string(data)}, nil
 }
 
+// relayTeam forwards a member's mailbox call to the supervisor.
+func (c *Config) relayTeam(kind, argsJSON string) (tools.ToolResult, error) {
+	var args struct {
+		To   string `json:"to"`
+		Body string `json:"body"`
+	}
+	if argsJSON != "" {
+		if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
+			return tools.ToolResult{}, err
+		}
+	}
+	reply := c.worker.call(investigationRequest{Kind: kind, Team: &teamRelay{To: args.To, Body: args.Body}})
+	if err := reply.err(); err != nil {
+		return tools.ToolResult{}, err
+	}
+	return tools.ToolResult{Text: reply.Text}, nil
+}
+
 func (c *Config) teamSend(argsJSON string) (tools.ToolResult, error) {
+	if c.worker != nil {
+		return c.relayTeam("team_send", argsJSON)
+	}
 	if c.Session == nil {
 		return tools.ToolResult{}, fmt.Errorf("team_send requires an active session")
 	}
@@ -244,6 +265,9 @@ func (c *Config) sendTeamMessage(from, to, body string) (map[string]any, error) 
 }
 
 func (c *Config) teamMailbox(argsJSON string) (tools.ToolResult, error) {
+	if c.worker != nil {
+		return c.relayTeam("team_mailbox", "")
+	}
 	if c.Session == nil {
 		return tools.ToolResult{}, fmt.Errorf("team_mailbox requires an active session")
 	}
@@ -253,20 +277,9 @@ func (c *Config) teamMailbox(argsJSON string) (tools.ToolResult, error) {
 	if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
 		return tools.ToolResult{}, err
 	}
-	msgs, truncated, err := c.Session.ReadTeamMailboxTail(args.Name)
+	payload, err := c.readTeamMailbox(args.Name)
 	if err != nil {
 		return tools.ToolResult{}, err
-	}
-	name := strings.TrimSpace(args.Name)
-	if name == "" {
-		name = "lead"
-	}
-	payload := map[string]any{
-		"name":     name,
-		"messages": msgs,
-	}
-	if truncated {
-		payload["truncated"] = true
 	}
 	data, err := json.MarshalIndent(payload, "", "  ")
 	if err != nil {
@@ -352,4 +365,56 @@ func (c *Config) applyTaskWorktree(task session.TeamTask) ([]string, error) {
 		return nil, fmt.Errorf("task %q does not apply cleanly to the workspace (it changed since the delegation started?); nothing was written: %w", task.ID, err)
 	}
 	return files, nil
+}
+
+func (c *Config) readTeamMailbox(name string) (map[string]any, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		name = teamLead
+	}
+	msgs, truncated, err := c.Session.ReadTeamMailboxTail(name)
+	if err != nil {
+		return nil, err
+	}
+	payload := map[string]any{
+		"name":     name,
+		"messages": msgs,
+	}
+	if truncated {
+		payload["truncated"] = true
+	}
+	return payload, nil
+}
+
+// handleMemberTeam serves a member's relayed team_send or team_mailbox call.
+// The sender and mailbox come from the delegation, not from the child.
+func (c *Config) handleMemberTeam(member, kind string, relay *teamRelay) (string, error) {
+	if member == "" {
+		return "", errors.New("team tools are only available to named team members")
+	}
+	if c.Session == nil {
+		return "", errors.New("team tools require an active session")
+	}
+	if relay == nil {
+		relay = &teamRelay{}
+	}
+	var payload map[string]any
+	var err error
+	switch kind {
+	case "team_send":
+		payload, err = c.sendTeamMessage(member, relay.To, relay.Body)
+		if err == nil && strings.TrimSpace(relay.To) == teamLead {
+			c.publishEvent(Event{Kind: EventNotice, NoticeLevel: "info",
+				Text: fmt.Sprintf("Team message from %s to lead (read it with team_mailbox).", member)})
+		}
+	case "team_mailbox":
+		payload, err = c.readTeamMailbox(member)
+	default:
+		err = fmt.Errorf("unknown team relay %q", kind)
+	}
+	if err != nil {
+		return "", err
+	}
+	data, err := json.MarshalIndent(payload, "", "  ")
+	return string(data), err
 }

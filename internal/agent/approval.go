@@ -99,6 +99,9 @@ func (c *Config) ApprovalRequired(mode string, req ApprovalRequest) bool {
 	switch name {
 	case "read", "grep", "glob", "load_skill", "ask_user", tools.GuidanceTool, tools.LSPTool, tools.MemoryTool, tools.ToolSearchTool:
 		return false
+	case tools.TeamSendTool, tools.TeamMailboxTool, tools.TeamStatusTool:
+		// Local session mailbox and status only; no workspace, network, or plugin effects.
+		return false
 	case tools.DelegateTool:
 		var args struct {
 			Writable bool `json:"writable"`

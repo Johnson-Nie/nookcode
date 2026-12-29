@@ -28,6 +28,7 @@ type investigationSpec struct {
 	Family, TranscriptID, Root, GuidanceID string
 	Writable                               bool   `json:",omitempty"`
 	Profile                                string `json:",omitempty"`
+	Member                                 string `json:",omitempty"` // team member name; enables member mailbox tools
 	WorktreeRoot                           string `json:",omitempty"`
 	SandboxBin                             string `json:",omitempty"`
 	Untrusted, Sandbox, ImageInput         bool
@@ -57,6 +58,13 @@ type investigationRequest struct {
 	Continuation        *ContinuationRequest `json:",omitempty"`
 	Result              *investigationResult `json:",omitempty"`
 	Post                *providerPost        `json:",omitempty"`
+	Team                *teamRelay           `json:",omitempty"`
+}
+
+// teamRelay carries a member's team_send or team_mailbox call to the
+// supervisor, which owns the session and decides the sender.
+type teamRelay struct {
+	To, Body string `json:",omitempty"`
 }
 
 type investigationResult struct {
@@ -73,6 +81,7 @@ type investigationReply struct {
 	Error, StorageError string
 	Detached, TimedOut  bool
 	Provider            *providerFrame `json:",omitempty"`
+	Text                string         `json:",omitempty"` // team relay result
 }
 
 func (r investigationReply) err() error {
@@ -233,6 +242,10 @@ func (p *investigationPeer) run(ctx context.Context, s *investigationSpec) (resu
 		p.reviewer = s.Client.CloneWithCacheKey(approvalReviewCacheKey(s.Client.PromptCacheKey))
 	}
 	defs, prompt, _ := subtaskToolsAndPrompt(s.Profile, s.Writable, s.Tools)
+	if s.Member != "" {
+		defs = append(defs, tools.TeamMemberToolDefs()...)
+		prompt += fmt.Sprintf("\nYou are team member %q. Use team_send to message the lead (to \"lead\") or another teammate, and team_mailbox to read messages sent to you.", s.Member)
+	}
 	c := &Config{
 		worker: p, selectedModel: s.SelectedModel, Client: s.Client, Exec: executor, Session: store,
 		Tools: defs, System: prompt,

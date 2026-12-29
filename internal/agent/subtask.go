@@ -378,6 +378,9 @@ func (c *Config) delegate(ctx context.Context, inv llm.ToolInvocation, argsJSON 
 		return res, nil, false, stop, toolErr
 	}
 	spec, specErr := c.investigationSpec(store, inv, history, intent, wt, profile)
+	if spec != nil && member != "" && toolOffered(c.Tools, tools.TeamSendTool) {
+		spec.Member = member // team mode is on: give the member its mailbox tools
+	}
 	model := c
 	if spec != nil {
 		model = applyInvestigation(spec, c, choice)
@@ -451,6 +454,9 @@ func (d *delegation) run() subtaskCompletion {
 		timeout: subtaskTimeout,
 		invID:   inv.ID,
 		steer:   d.parent.activeSubtasks.steerChannel(inv.ID),
+	}
+	if d.spec != nil && d.spec.Member != "" {
+		host.member = d.member
 	}
 	var result investigationResult
 	if d.specErr != nil {

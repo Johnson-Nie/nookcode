@@ -26,13 +26,31 @@ func TeamToolDefs() []llm.ToolDef {
 		),
 		llm.Tool(
 			TeamMailboxTool,
-			"Read direct mailbox messages for a named teammate (defaults to 'lead'). Do not poll in a loop.",
+			"Read direct mailbox messages for a named teammate, or for 'lead' (the default), where teammates' replies arrive. Do not poll in a loop.",
 			`{"type":"object","additionalProperties":false,"properties":{"name":{"type":"string","minLength":1,"maxLength":32}}}`,
 		),
 		llm.Tool(
 			TeamStatusTool,
 			"Run a deterministic team health check covering task counts, stalled members, pending worktrees awaiting accept/discard, and blocked deadlocks.",
 			`{"type":"object","additionalProperties":false,"properties":{"stall_seconds":{"type":"integer","minimum":1,"maximum":86400}}}`,
+		),
+	}
+}
+
+// TeamMemberToolDefs returns the mailbox tools offered to a delegated child
+// that runs as a named team member. The sender and mailbox are always the
+// member itself; the supervisor enforces that.
+func TeamMemberToolDefs() []llm.ToolDef {
+	return []llm.ToolDef{
+		llm.Tool(
+			TeamSendTool,
+			"Send a mailbox message from you to 'lead' or to another teammate by name. A running teammate receives it in its active loop; the lead reads it with team_mailbox.",
+			`{"type":"object","additionalProperties":false,"properties":{"to":{"type":"string","minLength":1,"maxLength":32},"body":{"type":"string","minLength":1,"maxLength":8192}},"required":["to","body"]}`,
+		),
+		llm.Tool(
+			TeamMailboxTool,
+			"Read the mailbox messages sent to you. Messages that arrive while you run are also delivered to you directly, so do not poll in a loop.",
+			`{"type":"object","additionalProperties":false,"properties":{}}`,
 		),
 	}
 }

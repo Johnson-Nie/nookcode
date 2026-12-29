@@ -640,3 +640,68 @@ func TestTeamTaskAcceptRefusesProtectedPath(t *testing.T) {
 		t.Fatalf("protected file must not be written, err=%v", err)
 	}
 }
+
+func TestTeamMemberRepliesToLeadThroughSupervisor(t *testing.T) {
+	c := &Config{
+		Exec:  &tools.Executor{Root: t.TempDir()},
+		Tools: append(ToolDefs(), tools.TeamToolDefs()...),
+		Mode:  approvalmode.AskForApproval,
+		Ask: func(req ApprovalRequest) (bool, error) {
+			if req.ToolName == tools.TeamSendTool || req.ToolName == tools.TeamMailboxTool {
+				t.Errorf("mailbox tools must not prompt for approval: %+v", req)
+			}
+			return true, nil
+		},
+	}
+	openSubtaskTestSession(t, c)
+	if err := c.Session.UpsertTeamMember(session.TeamMember{Name: "backend", State: session.TeamMemberDone}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Session.SendTeamMessage("lead", "backend", "earlier note"); err != nil {
+		t.Fatal(err)
+	}
+	var childBody, mailboxBody string
+	srv, _ := scriptedServer(t, func(i int, req scriptedRequest) (int, string) {
+		switch i {
+		case 0:
+			return 200, toolCallSSE("del-1", tools.DelegateTool, `{"task":"check api","context":"","member":"backend"}`)
+		case 1:
+			childBody = req.body
+			return 200, toolCallSSE("mb-1", tools.TeamMailboxTool, `{}`)
+		case 2:
+			mailboxBody = req.body
+			return 200, toolCallSSE("send-1", tools.TeamSendTool, `{"to":"lead","body":"API returns 200"}`)
+		case 3:
+			return 200, textSSE("Reported to lead.")
+		case 4:
+			return 200, textSSE("Done.")
+		default:
+			t.Fatalf("unexpected request %d", i)
+			return 500, ""
+		}
+	})
+	defer srv.Close()
+	c.Client = &llm.Client{API: "chat", APIKey: "k", Provider: "p", Model: "m", BaseURL: srv.URL, MaxTokens: 128}
+
+	if _, _, err := c.Run(context.Background(), []llm.Message{{Role: "user", Content: "check api"}}); err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+	if !strings.Contains(childBody, `"name":"team_send"`) || !strings.Contains(childBody, `"name":"team_mailbox"`) || strings.Contains(childBody, `"name":"team_task"`) {
+		t.Fatalf("member should get only mailbox team tools, request: %s", childBody)
+	}
+	if !strings.Contains(mailboxBody, "earlier note") {
+		t.Fatalf("member mailbox read should return its own messages, request: %s", mailboxBody)
+	}
+	msgs, _, err := c.Session.ReadTeamMailboxTail("lead")
+	if err != nil || len(msgs) != 1 || msgs[0].From != "backend" || msgs[0].Body != "API returns 200" {
+		t.Fatalf("expected reply from backend in lead mailbox, got %+v err=%v", msgs, err)
+	}
+}
+
+func TestHandleMemberTeamRequiresMember(t *testing.T) {
+	c := &Config{Exec: &tools.Executor{Root: t.TempDir()}, Tools: ToolDefs(), Mode: approvalmode.Auto}
+	openSubtaskTestSession(t, c)
+	if _, err := c.handleMemberTeam("", "team_send", &teamRelay{To: "lead", Body: "hi"}); err == nil {
+		t.Fatal("an unnamed child must not use team tools")
+	}
+}

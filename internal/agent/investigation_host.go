@@ -31,6 +31,7 @@ type investigationHost struct {
 	timer         *activeDeadline
 	expired       atomic.Bool
 	invID         string
+	member        string // team member name the child runs as, if any
 	steer         <-chan string
 }
 
@@ -312,6 +313,8 @@ func (h *investigationHost) handle(ctx context.Context, req investigationRequest
 			h.releaseUnusedPost()
 			h.pending = ""
 		}
+	case "team_send", "team_mailbox":
+		r.Text, err = h.parent.handleMemberTeam(h.member, req.Kind, req.Team)
 	case "usage":
 		if req.Trace == nil || h.pending == "" || req.Trace.ID != h.pending {
 			return r, errors.New("usage does not match investigation dispatch")
