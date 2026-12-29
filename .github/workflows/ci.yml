@@ -21,6 +21,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: ${{ runner.os == 'Linux' && 0 || 1 }}
       - uses: actions/setup-go@v7
         with:
           go-version: '1.27'
@@ -42,9 +44,15 @@ jobs:
             echo "$unformatted"
             exit 1
           fi
+      - name: Check Go file line limit
+        if: github.event_name == 'pull_request' && runner.os == 'Linux'
+        run: ./.githooks/pre-commit --range "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}"
       - name: Vet
         if: runner.os == 'Linux'
         run: go vet ./...
+      - name: Cross-compile Windows
+        if: runner.os == 'Linux'
+        run: GOOS=windows go build ./...
       - name: Full native race suite
         if: runner.os == 'Linux'
         run: go test -race ./... -timeout=10m
