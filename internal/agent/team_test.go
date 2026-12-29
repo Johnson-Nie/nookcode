@@ -93,6 +93,94 @@ func TestTeamTaskAcceptCleansUpDelegateWorktree(t *testing.T) {
 	if _, err := os.Stat(task.WorktreeDir); !os.IsNotExist(err) {
 		t.Fatalf("worktree should be deleted after accept, err=%v", err)
 	}
+	got, err := os.ReadFile(filepath.Join(repo, "hello.txt"))
+	if err != nil || string(got) != "hello team\n" {
+		t.Fatalf("accept must apply the worktree change to the workspace, got %q err=%v", got, err)
+	}
+}
+
+func completedTaskWithWorktree(t *testing.T, c *Config, repo string, edit func(dir string)) (session.TeamTask, *worktreeHandle) {
+	t.Helper()
+	task, err := c.Session.CreateTeamTask("edit", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wt, err := createWorktree(context.Background(), repo, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { wt.keep = false; wt.cleanup() })
+	edit(wt.dir)
+	c.worktrees.register(wt)
+	if _, err := c.Session.ClaimTeamTask(task.ID, "coder"); err != nil {
+		t.Fatal(err)
+	}
+	task, err = c.Session.CompleteTeamTask(task.ID, "coder", "done", wt.id, wt.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return task, wt
+}
+
+func TestTeamTaskAcceptConflictLeavesWorkspaceAndTask(t *testing.T) {
+	repo := initTestGitRepo(t)
+	c := &Config{Exec: &tools.Executor{Root: repo}, Tools: append(ToolDefs(), tools.TeamToolDefs()...), Mode: approvalmode.Auto}
+	openSubtaskTestSession(t, c)
+	task, wt := completedTaskWithWorktree(t, c, repo, func(dir string) {
+		if err := os.WriteFile(filepath.Join(dir, "hello.txt"), []byte("child version\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "added.txt"), []byte("new\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if err := os.WriteFile(filepath.Join(repo, "hello.txt"), []byte("user moved on\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.teamTask(`{"action":"accept","id":"` + task.ID + `"}`); err == nil || !strings.Contains(err.Error(), "does not apply cleanly") {
+		t.Fatalf("expected conflict error, got %v", err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(repo, "hello.txt")); string(got) != "user moved on\n" {
+		t.Fatalf("workspace must be untouched on conflict, got %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(repo, "added.txt")); !os.IsNotExist(err) {
+		t.Fatalf("conflicting accept must not partially apply, err=%v", err)
+	}
+	if got, _, _ := c.Session.GetTeamTask(task.ID); got.Status != session.TeamTaskCompleted {
+		t.Fatalf("task must stay completed after a failed accept, got %+v", got)
+	}
+	if _, err := os.Stat(wt.dir); err != nil {
+		t.Fatalf("worktree must be kept after a failed accept: %v", err)
+	}
+	// discard never applies anything.
+	if _, err := c.teamTask(`{"action":"discard","id":"` + task.ID + `"}`); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(repo, "hello.txt")); string(got) != "user moved on\n" {
+		t.Fatalf("discard must not touch the workspace, got %q", got)
+	}
+}
+
+func TestTeamTaskAcceptAppliesNewFilesAndRefusesPlanMode(t *testing.T) {
+	repo := initTestGitRepo(t)
+	c := &Config{Exec: &tools.Executor{Root: repo}, Tools: append(ToolDefs(), tools.TeamToolDefs()...), Mode: approvalmode.Auto}
+	openSubtaskTestSession(t, c)
+	task, _ := completedTaskWithWorktree(t, c, repo, func(dir string) {
+		if err := os.WriteFile(filepath.Join(dir, "added.txt"), []byte("new\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	})
+	c.SetToolMode(ToolModePlan)
+	if _, err := c.teamTask(`{"action":"accept","id":"` + task.ID + `"}`); err == nil || !strings.Contains(err.Error(), "plan mode") {
+		t.Fatalf("expected plan mode refusal, got %v", err)
+	}
+	c.SetToolMode(ToolModeDefault)
+	if _, err := c.teamTask(`{"action":"accept","id":"` + task.ID + `"}`); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(filepath.Join(repo, "added.txt")); err != nil || string(got) != "new\n" {
+		t.Fatalf("accept must create new files, got %q err=%v", got, err)
+	}
 }
 
 func TestTeamDelegateMemberAndMailbox(t *testing.T) {
@@ -530,5 +618,22 @@ func TestDelegateRejectsRunningMemberName(t *testing.T) {
 	c.teamRuns.releaseMember("alice", "inv-b") // must not release another run's name
 	if err := c.teamRuns.reserveMember("alice", "inv-c"); err == nil {
 		t.Fatal("reservation held by inv-a must survive a release by another invocation")
+	}
+}
+
+func TestTeamTaskAcceptRefusesProtectedPath(t *testing.T) {
+	repo := initTestGitRepo(t)
+	c := &Config{Exec: &tools.Executor{Root: repo}, Tools: append(ToolDefs(), tools.TeamToolDefs()...), Mode: approvalmode.Auto}
+	openSubtaskTestSession(t, c)
+	task, _ := completedTaskWithWorktree(t, c, repo, func(dir string) {
+		if err := os.WriteFile(filepath.Join(dir, ".nook.json"), []byte("{}\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if _, err := c.teamTask(`{"action":"accept","id":"` + task.ID + `"}`); err == nil || !strings.Contains(err.Error(), "protected path") {
+		t.Fatalf("expected protected path refusal, got %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(repo, ".nook.json")); !os.IsNotExist(err) {
+		t.Fatalf("protected file must not be written, err=%v", err)
 	}
 }
