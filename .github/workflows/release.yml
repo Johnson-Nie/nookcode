@@ -22,6 +22,14 @@ jobs:
         with:
           go-version: '1.27'
           cache: true
+      - name: Check formatting
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "Unformatted files:"
+            echo "$unformatted"
+            exit 1
+          fi
       - run: go vet ./...
       - run: go test ./internal/plugins ./internal/config ./internal/rpc ./internal/app
 
