@@ -9,18 +9,22 @@ import (
 	"nook/internal/tools"
 )
 
-func (c *Config) cleanupTaskWorktree(task session.TeamTask) bool {
-	if task.WorktreeID != "" {
-		if wt, ok := c.worktrees.take(task.WorktreeID); ok {
+func (c *Config) cleanupWorktreeRef(wtID, wtDir string) bool {
+	if wtID != "" {
+		if wt, ok := c.worktrees.take(wtID); ok {
 			wt.keep = false
 			wt.cleanup()
 			return true
 		}
 	}
-	if task.WorktreeDir != "" && c.Exec != nil && c.Exec.Root != "" {
-		return cleanupWorktreeDir(c.Exec.Root, task.WorktreeDir)
+	if wtDir != "" && c.Exec != nil && c.Exec.Root != "" {
+		return cleanupWorktreeDir(c.Exec.Root, wtDir)
 	}
 	return false
+}
+
+func (c *Config) cleanupTaskWorktree(task session.TeamTask) bool {
+	return c.cleanupWorktreeRef(task.WorktreeID, task.WorktreeDir)
 }
 
 func (c *Config) teamTask(argsJSON string) (tools.ToolResult, error) {
@@ -140,7 +144,7 @@ func (c *Config) teamMailbox(argsJSON string) (tools.ToolResult, error) {
 	if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
 		return tools.ToolResult{}, err
 	}
-	msgs, err := c.Session.ReadTeamMailbox(args.Name)
+	msgs, truncated, err := c.Session.ReadTeamMailboxTail(args.Name)
 	if err != nil {
 		return tools.ToolResult{}, err
 	}
@@ -151,6 +155,9 @@ func (c *Config) teamMailbox(argsJSON string) (tools.ToolResult, error) {
 	payload := map[string]any{
 		"name":     name,
 		"messages": msgs,
+	}
+	if truncated {
+		payload["truncated"] = true
 	}
 	data, err := json.MarshalIndent(payload, "", "  ")
 	if err != nil {

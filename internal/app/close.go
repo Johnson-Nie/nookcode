@@ -88,5 +88,8 @@ func (a *App) CloseContext(ctx context.Context) error {
 		delete(a.retainedStores, store)
 		a.orphansMu.Unlock()
 	}
+	if a.Cfg != nil && cleanupErr == nil {
+		a.Cfg.ClearWorktrees()
+	}
 	return closeErr
 }

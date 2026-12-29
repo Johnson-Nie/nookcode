@@ -66,6 +66,12 @@ func (r *worktreeRegistry) list() []string {
 	return out
 }
 
+func (r *worktreeRegistry) clear() {
+	r.mu.Lock()
+	r.byID = nil
+	r.mu.Unlock()
+}
+
 func runGit(ctx context.Context, dir string, args ...string) (string, error) {
 	cctx, cancel := context.WithTimeout(ctx, worktreeGitTimeout)
 	defer cancel()
@@ -193,9 +199,9 @@ func cleanupWorktreeDir(repoRoot, wtDir string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	_, _ = runGit(ctx, repoRoot, "worktree", "remove", "--force", wtDir)
-	_ = os.RemoveAll(base)
+	rmErr := os.RemoveAll(base)
 	_, _ = runGit(ctx, repoRoot, "worktree", "prune")
-	return true
+	return rmErr == nil
 }
 
 func mergeWorktreeSummary(answer, wtSummary string, maxBytes int) (string, bool) {

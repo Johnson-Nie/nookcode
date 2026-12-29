@@ -198,10 +198,11 @@ type delegation struct {
 	posts   chan struct{}
 	inv     llm.ToolInvocation
 	ctx     context.Context
-	wt      *worktreeHandle
-	taskID  string
-	member  string
-	profile string
+	wt           *worktreeHandle
+	keepWorktree bool
+	taskID       string
+	member       string
+	profile      string
 }
 
 func isWritableDelegateArgs(argsJSON string) bool {
@@ -283,6 +284,18 @@ func (c *Config) delegate(ctx context.Context, inv llm.ToolInvocation, argsJSON 
 		return res, nil, false, nil, fmt.Errorf("all %d background investigation slots are occupied", c.backgroundLimit())
 	}
 	taskID := strings.TrimSpace(args.TaskID)
+	if taskID != "" {
+		task, ok, err := c.Session.GetTeamTask(taskID)
+		if err != nil {
+			return res, nil, false, nil, fmt.Errorf("check team task %q: %w", taskID, err)
+		}
+		if !ok {
+			return res, nil, false, nil, fmt.Errorf("team task %q not found", taskID)
+		}
+		if task.Status == session.TeamTaskAccepted || task.Status == session.TeamTaskDiscarded {
+			return res, nil, false, nil, fmt.Errorf("team task %q is already settled (%s)", taskID, task.Status)
+		}
+	}
 	keepWT := args.KeepWorktree || taskID != ""
 	var wt *worktreeHandle
 	if args.Writable {
@@ -331,7 +344,7 @@ func (c *Config) delegate(ctx context.Context, inv llm.ToolInvocation, argsJSON 
 	if spec != nil {
 		model = applyInvestigation(spec, c, choice)
 	}
-	d := &delegation{parent: c, store: store, ctx: ctx, inv: inv, spec: spec, specErr: specErr, model: model, wt: wt, taskID: taskID, member: member, profile: profile}
+	d := &delegation{parent: c, store: store, ctx: ctx, inv: inv, spec: spec, specErr: specErr, model: model, wt: wt, keepWorktree: args.KeepWorktree, taskID: taskID, member: member, profile: profile}
 	if args.Background {
 		cleanupOnEarlyExit = false
 		report := session.SubtaskResult{Status: "running", InvocationID: inv.ID, Transcript: store.Path}
@@ -410,25 +423,75 @@ func (d *delegation) run() subtaskCompletion {
 	cancelErr := d.parent.activeSubtasks.finish(inv.ID)
 	report := result.Report
 	report.InvocationID, report.Transcript = inv.ID, d.store.Path
-	if d.wt != nil {
-		if d.wt.keep {
-			d.parent.worktrees.register(d.wt)
-		}
-		wtSummary := d.wt.summary(context.Background())
-		merged, truncated := mergeWorktreeSummary(report.Result, wtSummary, session.MaxSubtaskResultBytes)
-		report.Result = merged
-		report.Truncated = report.Truncated || truncated
+	switch {
+	case report.Reason == "forced_stop", report.Reason == "approval_detached":
+	case host.expired.Load():
+		report.Status, report.Reason = "failed", "child_deadline"
+	case errors.Is(cancelErr, context.Canceled):
+		report.Status, report.Reason = "cancelled", string(TerminalAbort)
+	case errors.Is(cancelErr, context.DeadlineExceeded):
+		report.Status, report.Reason = "failed", "child_deadline"
 	}
 	var wtID, wtDir string
 	if d.wt != nil && d.wt.keep {
 		wtID, wtDir = d.wt.id, d.wt.dir
 	}
-	if d.taskID != "" && d.parent != nil && d.parent.Session != nil {
-		owner := d.member
-		if owner == "" {
-			owner = inv.ID
+	baseTruncated := report.Truncated
+	if d.taskID != "" {
+		if report.Status == "completed" && d.parent != nil && d.parent.Session != nil {
+			owner := d.member
+			if owner == "" {
+				owner = inv.ID
+			}
+			// Build summary once while d.wt.keep is still true; if CompleteTeamTaskReplace
+			// rejects (e.g. task was settled mid-run), release the unowned worktree below.
+			summaryResult := report.Result
+			wtSummaryComputed := false
+			wtSummaryKept := false
+			wtSummaryTruncated := false
+			if d.wt != nil {
+				wtSummary := d.wt.summary(context.Background())
+				merged, truncated := mergeWorktreeSummary(report.Result, wtSummary, session.MaxSubtaskResultBytes)
+				summaryResult = merged
+				wtSummaryTruncated = truncated
+				wtSummaryComputed = true
+				wtSummaryKept = d.wt.keep
+			}
+			_, replacedWTID, replacedWTDir, taskErr := d.parent.Session.CompleteTeamTaskReplace(d.taskID, owner, summaryResult, wtID, wtDir)
+			if taskErr != nil {
+				if d.wt != nil && !d.keepWorktree {
+					d.wt.keep = false
+					wtID, wtDir = "", ""
+				}
+			} else {
+				if d.wt != nil && d.wt.keep {
+					d.parent.worktrees.register(d.wt)
+				}
+				if (replacedWTID != "" && replacedWTID != wtID) || (replacedWTDir != "" && replacedWTDir != wtDir) {
+					d.parent.cleanupWorktreeRef(replacedWTID, replacedWTDir)
+				}
+			}
+			if d.wt != nil && wtSummaryComputed && d.wt.keep == wtSummaryKept {
+				report.Result = summaryResult
+				report.Truncated = baseTruncated || wtSummaryTruncated
+			} else if d.wt != nil {
+				wtSummary := d.wt.summary(context.Background())
+				merged, truncated := mergeWorktreeSummary(report.Result, wtSummary, session.MaxSubtaskResultBytes)
+				report.Result = merged
+				report.Truncated = baseTruncated || truncated
+			}
+		} else if d.wt != nil && !d.keepWorktree {
+			d.wt.keep = false
+			wtID, wtDir = "", ""
 		}
-		_, _ = d.parent.Session.CompleteTeamTask(d.taskID, owner, report.Result, wtID, wtDir)
+	}
+	if d.taskID == "" || report.Status != "completed" || d.parent == nil || d.parent.Session == nil {
+		if d.wt != nil {
+			wtSummary := d.wt.summary(context.Background())
+			merged, truncated := mergeWorktreeSummary(report.Result, wtSummary, session.MaxSubtaskResultBytes)
+			report.Result = merged
+			report.Truncated = baseTruncated || truncated
+		}
 	}
 	if d.member != "" && d.parent != nil && d.parent.Session != nil {
 		state := session.TeamMemberDone
@@ -443,15 +506,6 @@ func (d *delegation) run() subtaskCompletion {
 			WorktreeID:   wtID,
 			State:        state,
 		})
-	}
-	switch {
-	case report.Reason == "forced_stop", report.Reason == "approval_detached":
-	case host.expired.Load():
-		report.Status, report.Reason = "failed", "child_deadline"
-	case errors.Is(cancelErr, context.Canceled):
-		report.Status, report.Reason = "cancelled", string(TerminalAbort)
-	case errors.Is(cancelErr, context.DeadlineExceeded):
-		report.Status, report.Reason = "failed", "child_deadline"
 	}
 	var stopParent error
 	if result.StorageError != "" {

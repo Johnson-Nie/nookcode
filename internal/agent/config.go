@@ -258,9 +258,19 @@ func (c *Config) ResetPromptTokenState() {
 	c.sessionSync = nil
 }
 
+// ClearWorktrees drops in-memory references to kept worktrees without deleting
+// their directories on disk so resumed sessions can still inspect or settle them.
+func (c *Config) ClearWorktrees() {
+	if c == nil {
+		return
+	}
+	c.worktrees.clear()
+}
+
 // ResetSessionState clears guards and token accounting owned by one session.
 func (c *Config) ResetSessionState() {
 	c.doomLoop = nil
+	c.worktrees.clear()
 	c.ResetPromptTokenState()
 	c.LastTerminalReason = ""
 	c.LastTaskOutcome = ""

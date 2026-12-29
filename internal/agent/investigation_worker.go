@@ -87,20 +87,30 @@ func (r investigationReply) err() error {
 	return nil
 }
 
+const (
+	maxWorkerPendingSteers     = subtaskSteerQueueSize
+	maxWorkerPendingSteerBytes = 256 * 1024
+)
+
 type investigationPeer struct {
-	reviewer      *llm.Client // parent's model for automatic approvals
-	out           *json.Encoder
-	writeMu       sync.Mutex
-	steerMu       sync.Mutex
-	pendingSteers []string
-	exchanges     sync.Map // attempt ID to *providerExchange
-	replies       <-chan investigationReply
+	reviewer          *llm.Client // parent's model for automatic approvals
+	out               *json.Encoder
+	writeMu           sync.Mutex
+	steerMu           sync.Mutex
+	pendingSteers     []string
+	pendingSteerBytes int
+	exchanges         sync.Map // attempt ID to *providerExchange
+	replies           <-chan investigationReply
 }
 
 func (p *investigationPeer) queueSteer(text string) {
 	p.steerMu.Lock()
+	defer p.steerMu.Unlock()
+	if len(p.pendingSteers) >= maxWorkerPendingSteers || p.pendingSteerBytes+len(text) > maxWorkerPendingSteerBytes {
+		return
+	}
 	p.pendingSteers = append(p.pendingSteers, text)
-	p.steerMu.Unlock()
+	p.pendingSteerBytes += len(text)
 }
 
 func (p *investigationPeer) takeSteers() []string {
@@ -111,6 +121,7 @@ func (p *investigationPeer) takeSteers() []string {
 	}
 	out := p.pendingSteers
 	p.pendingSteers = nil
+	p.pendingSteerBytes = 0
 	return out
 }
 

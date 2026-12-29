@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"nook/internal/approvalmode"
@@ -135,5 +137,308 @@ func TestTeamDelegateMemberAndMailbox(t *testing.T) {
 	}
 	if mb.Name != "backend" || len(mb.Messages) != 1 || mb.Messages[0].Body != "confirm status code" {
 		t.Fatalf("unexpected mailbox: %+v", mb)
+	}
+}
+
+func TestDelegateRejectsMissingOrSettledTaskBeforeWorktree(t *testing.T) {
+	repo := initTestGitRepo(t)
+	c := &Config{
+		Exec:  &tools.Executor{Root: repo},
+		Tools: append(ToolDefs(), tools.TeamToolDefs()...),
+		Mode:  approvalmode.Auto,
+	}
+	openSubtaskTestSession(t, c)
+
+	if _, _, _, _, err := c.delegate(context.Background(), llm.ToolInvocation{ID: "inv-1", ToolCallID: "c1", ToolName: tools.DelegateTool}, `{"task":"work","context":"","writable":true,"task_id":"task-missing"}`, approvalIntent{}, nil); err == nil {
+		t.Fatal("expected error for missing task_id")
+	}
+	t1, err := c.Session.CreateTeamTask("already done", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Session.SettleTeamTask(t1.ID, "discard"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, _, err := c.delegate(context.Background(), llm.ToolInvocation{ID: "inv-2", ToolCallID: "c2", ToolName: tools.DelegateTool}, `{"task":"work","context":"","writable":true,"task_id":"`+t1.ID+`"}`, approvalIntent{}, nil); err == nil {
+		t.Fatal("expected error for settled task_id")
+	}
+	if got := c.worktrees.list(); len(got) != 0 {
+		t.Fatalf("expected empty worktree registry, got %v", got)
+	}
+}
+
+func TestDelegateFailedDoesNotCompleteTaskAndCleansWorktree(t *testing.T) {
+	repo := initTestGitRepo(t)
+	c := &Config{
+		Exec:  &tools.Executor{Root: repo},
+		Tools: append(ToolDefs(), tools.TeamToolDefs()...),
+		Mode:  approvalmode.Auto,
+	}
+	openSubtaskTestSession(t, c)
+
+	created, err := c.Session.CreateTeamTask("fail me", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wt, err := createWorktree(context.Background(), repo, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := c.Session.NewSubtask()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	d := &delegation{
+		parent:  c,
+		store:   store,
+		ctx:     ctx,
+		inv:     llm.ToolInvocation{ID: "inv-cancel", ToolCallID: "c1", ToolName: tools.DelegateTool},
+		wt:      wt,
+		taskID:  created.ID,
+		member:  "coder-1",
+		profile: delegateProfileCoder,
+	}
+	d.start(false)
+	done := d.run()
+	c.activeSubtasks.remove(d.inv.ID)
+
+	if done.report.Status != "cancelled" {
+		t.Fatalf("expected cancelled status, got %+v", done.report)
+	}
+	task, ok, err := c.Session.GetTeamTask(created.ID)
+	if err != nil || !ok || task.Status == session.TeamTaskCompleted {
+		t.Fatalf("cancelled delegate must not complete task: task=%+v ok=%v err=%v", task, ok, err)
+	}
+	m, ok, err := c.Session.GetTeamMember("coder-1")
+	if err != nil || !ok || m.State != session.TeamMemberStopped || m.WorktreeID != "" {
+		t.Fatalf("expected member stopped with cleared worktree, got m=%+v ok=%v err=%v", m, ok, err)
+	}
+	if _, err := os.Stat(wt.dir); !os.IsNotExist(err) {
+		t.Fatalf("expected cancelled worktree removed, err=%v", err)
+	}
+	if got := c.worktrees.list(); len(got) != 0 {
+		t.Fatalf("expected empty worktree registry, got %v", got)
+	}
+}
+
+func TestDelegateReplacingTaskWorktreeCleansPreviousWorktree(t *testing.T) {
+	repo := initTestGitRepo(t)
+	c := &Config{
+		Exec:  &tools.Executor{Root: repo},
+		Tools: append(ToolDefs(), tools.TeamToolDefs()...),
+		Mode:  approvalmode.Auto,
+	}
+	openSubtaskTestSession(t, c)
+
+	created, err := c.Session.CreateTeamTask("two attempts", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wt1, err := createWorktree(context.Background(), repo, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.worktrees.register(wt1)
+	if _, err := c.Session.CompleteTeamTask(created.ID, "coder-1", "attempt 1", wt1.id, wt1.dir); err != nil {
+		t.Fatal(err)
+	}
+
+	srv, _ := scriptedServer(t, func(i int, req scriptedRequest) (int, string) {
+		switch i {
+		case 0:
+			args, _ := json.Marshal(map[string]any{
+				"task":     "second attempt",
+				"context":  "",
+				"writable": true,
+				"task_id":  created.ID,
+			})
+			return 200, toolCallSSE("del-2", tools.DelegateTool, string(args))
+		case 1:
+			return 200, textSSE("Attempt 2 done.")
+		case 2:
+			return 200, textSSE("Finished.")
+		default:
+			t.Fatalf("unexpected request %d", i)
+			return 500, ""
+		}
+	})
+	defer srv.Close()
+	c.Client = &llm.Client{API: "chat", APIKey: "k", Provider: "p", Model: "m", BaseURL: srv.URL, MaxTokens: 128}
+
+	if _, _, err := c.Run(context.Background(), []llm.Message{{Role: "user", Content: "retry task"}}); err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+	if _, err := os.Stat(wt1.dir); !os.IsNotExist(err) {
+		t.Fatalf("previous worktree %s should be cleaned up on replacement, err=%v", wt1.dir, err)
+	}
+	task, ok, err := c.Session.GetTeamTask(created.ID)
+	if err != nil || !ok || task.WorktreeID == wt1.id || task.WorktreeID == "" {
+		t.Fatalf("expected task to reference new worktree, got %+v ok=%v err=%v", task, ok, err)
+	}
+	t.Cleanup(func() { c.cleanupTaskWorktree(task) })
+	if got := c.worktrees.list(); len(got) != 1 || got[0] != task.WorktreeID {
+		t.Fatalf("expected registry to contain only %s, got %v", task.WorktreeID, got)
+	}
+}
+
+func TestWorkerPendingSteersBounded(t *testing.T) {
+	p := &investigationPeer{}
+	for i := range maxWorkerPendingSteers + 5 {
+		p.queueSteer("msg")
+		_ = i
+	}
+	got := p.takeSteers()
+	if len(got) != maxWorkerPendingSteers {
+		t.Fatalf("got %d steers, want cap %d", len(got), maxWorkerPendingSteers)
+	}
+	// Byte cap rejects oversized payload without exceeding limit.
+	big := make([]byte, maxWorkerPendingSteerBytes+1)
+	p.queueSteer(string(big))
+	if got := p.takeSteers(); len(got) != 0 {
+		t.Fatalf("expected oversized steer dropped, got %d", len(got))
+	}
+}
+
+func TestDelegateKeepWorktreeWithoutTaskIDDoesNotLeakRegistry(t *testing.T) {
+	repo := initTestGitRepo(t)
+	c := &Config{
+		Exec:  &tools.Executor{Root: repo},
+		Tools: append(ToolDefs(), tools.TeamToolDefs()...),
+		Mode:  approvalmode.Auto,
+	}
+	openSubtaskTestSession(t, c)
+
+	wt, err := createWorktree(context.Background(), repo, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		wt.keep = false
+		wt.cleanup()
+	})
+	store, err := c.Session.NewSubtask()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &delegation{
+		parent:       c,
+		store:        store,
+		ctx:          context.Background(),
+		inv:          llm.ToolInvocation{ID: "inv-keep", ToolCallID: "c1", ToolName: tools.DelegateTool},
+		wt:           wt,
+		keepWorktree: true,
+		profile:      delegateProfileCoder,
+	}
+	d.start(false)
+	_ = d.run()
+	c.activeSubtasks.remove(d.inv.ID)
+
+	if _, err := os.Stat(wt.dir); err != nil {
+		t.Fatalf("expected explicitly kept worktree to remain on disk, err=%v", err)
+	}
+	if got := c.worktrees.list(); len(got) != 0 {
+		t.Fatalf("expected unattached keep_worktree not registered in worktrees registry, got %v", got)
+	}
+}
+
+func TestDelegateCompletedTaskSettledMidRunCleansWorktree(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	repo := initTestGitRepo(t)
+	c := &Config{
+		Exec:  &tools.Executor{Root: repo},
+		Tools: append(ToolDefs(), tools.TeamToolDefs()...),
+		Mode:  approvalmode.Auto,
+	}
+	openSubtaskTestSession(t, c)
+
+	created, err := c.Session.CreateTeamTask("mid-run settle", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var wtDir string
+	srv, _ := scriptedServer(t, func(i int, req scriptedRequest) (int, string) {
+		switch i {
+		case 0:
+			args, _ := json.Marshal(map[string]any{
+				"task":     "finish while task gets discarded",
+				"context":  "",
+				"writable": true,
+				"task_id":  created.ID,
+				"member":   "coder-mid",
+			})
+			return 200, toolCallSSE("del-mid", tools.DelegateTool, string(args))
+		case 1:
+			matches, err := filepath.Glob(filepath.Join(tmp, "gmh-worktree-*", "wt"))
+			if err != nil || len(matches) != 1 {
+				t.Fatalf("expected 1 active worktree under %s, got %v err=%v", tmp, matches, err)
+			}
+			wtDir = matches[0]
+			canonical := wtDir
+			if resolved, err := filepath.EvalSymlinks(wtDir); err == nil {
+				canonical = resolved
+			}
+			wtID := filepath.Base(filepath.Dir(wtDir))
+			keptLen := len((&worktreeHandle{id: wtID, repoRoot: repo, dir: canonical, keep: true}).summary(context.Background()))
+			cleanedLen := len((&worktreeHandle{id: wtID, repoRoot: repo, dir: canonical, keep: false}).summary(context.Background()))
+			if keptLen <= cleanedLen {
+				t.Fatalf("expected kept summary (%d) longer than cleaned summary (%d)", keptLen, cleanedLen)
+			}
+			// Size answer so the kept summary overflows MaxSubtaskResultBytes, while the
+			// recomputed cleaned summary fits without truncation.
+			ans := strings.Repeat("a", session.MaxSubtaskResultBytes-len("\n\n")-cleanedLen)
+			if _, err := c.Session.SettleTeamTask(created.ID, "discard"); err != nil {
+				t.Fatalf("SettleTeamTask discard failed: %v", err)
+			}
+			return 200, textSSE(ans)
+		case 2:
+			return 200, textSSE("Done.")
+		default:
+			t.Fatalf("unexpected request %d", i)
+			return 500, ""
+		}
+	})
+	defer srv.Close()
+	c.Client = &llm.Client{API: "chat", APIKey: "k", Provider: "p", Model: "m", BaseURL: srv.URL, MaxTokens: 128}
+
+	if _, _, err := c.Run(context.Background(), []llm.Message{{Role: "user", Content: "run mid-run settle"}}); err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+
+	task, ok, err := c.Session.GetTeamTask(created.ID)
+	if err != nil || !ok || task.Status != session.TeamTaskDiscarded || task.WorktreeID != "" || task.WorktreeDir != "" {
+		t.Fatalf("expected task to stay discarded with no worktree, got task=%+v ok=%v err=%v", task, ok, err)
+	}
+	if _, err := os.Stat(wtDir); !os.IsNotExist(err) {
+		t.Fatalf("expected unowned worktree %s removed, err=%v", wtDir, err)
+	}
+	if got := c.worktrees.list(); len(got) != 0 {
+		t.Fatalf("expected empty worktree registry, got %v", got)
+	}
+	m, ok, err := c.Session.GetTeamMember("coder-mid")
+	if err != nil || !ok || m.State != session.TeamMemberDone || m.WorktreeID != "" {
+		t.Fatalf("expected member done with cleared worktree, got m=%+v ok=%v err=%v", m, ok, err)
+	}
+	raw, err := os.ReadFile(m.Transcript)
+	if err != nil {
+		t.Fatalf("read child transcript: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	var rec llm.Message
+	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &rec); err != nil {
+		t.Fatalf("unmarshal final transcript record: %v", err)
+	}
+	var report session.SubtaskResult
+	if err := json.Unmarshal([]byte(rec.Content), &report); err != nil {
+		t.Fatalf("unmarshal subtask result: %v", err)
+	}
+	if report.Status != "completed" || report.Truncated {
+		t.Fatalf("expected completed non-truncated report after recompute, got %+v", report)
+	}
+	if !strings.Contains(report.Result, "Worktree: cleaned up after run") {
+		t.Fatalf("expected cleaned worktree summary, got %q", report.Result)
 	}
 }
