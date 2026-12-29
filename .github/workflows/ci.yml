@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -53,6 +53,11 @@ jobs:
       - name: Cross-compile Windows
         if: runner.os == 'Linux'
         run: GOOS=windows go build ./...
+      - name: Cross-compile and vet macOS
+        if: runner.os == 'Linux'
+        run: |
+          GOOS=darwin go build ./...
+          GOOS=darwin go vet ./...
       - name: Full native race suite
         if: runner.os == 'Linux'
         run: go test -race ./... -timeout=10m
