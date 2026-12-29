@@ -67,11 +67,11 @@ func TestCheckTeamHealthDetectsStallDeadlockAndWorktrees(t *testing.T) {
 	if len(report.StalledMembers) != 1 || report.StalledMembers[0] != "coder-stale" {
 		t.Fatalf("expected stalled member coder-stale, got %+v", report.StalledMembers)
 	}
-	if report.BlockedDeadlock {
-		t.Fatal("should not report deadlock while a live subtask is still running")
+	if !report.BlockedDeadlock {
+		t.Fatal("a live subtask without a team task must not hide the deadlock")
 	}
 
-	// Once live subtask ends, remaining task blocked on discarded dependency triggers deadlock flag.
+	// After the live subtask ends the deadlock is still reported.
 	c.activeSubtasks.remove("inv-stalled")
 	report, err = c.CheckTeamHealth(2 * time.Minute)
 	if err != nil {
@@ -88,6 +88,28 @@ func TestCheckTeamHealthDetectsStallDeadlockAndWorktrees(t *testing.T) {
 	}
 	if report, _ = c.CheckTeamHealth(0); len(report.OrphanedMembers) != 0 {
 		t.Fatalf("orphan should be reported once, got %v", report.OrphanedMembers)
+	}
+}
+
+func TestCheckTeamHealthInProgressTaskSuppressesDeadlock(t *testing.T) {
+	c := &Config{Exec: &tools.Executor{Root: t.TempDir()}, Tools: ToolDefs(), Mode: approvalmode.Auto}
+	openSubtaskTestSession(t, c)
+	root, err := c.Session.CreateTeamTask("root", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Session.CreateTeamTask("leaf", []string{root.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Session.ClaimTeamTask(root.ID, "coder"); err != nil {
+		t.Fatal(err)
+	}
+	report, err := c.CheckTeamHealth(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.BlockedDeadlock {
+		t.Fatalf("leaf waits on an in_progress task, not a deadlock: %+v", report)
 	}
 }
 

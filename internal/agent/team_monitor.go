@@ -97,7 +97,6 @@ func (c *Config) CheckTeamHealthFor(store *session.Store, stallThreshold time.Du
 	for _, st := range c.Subtasks() {
 		liveByID[st.InvocationID] = st
 	}
-	anyLive := len(liveByID) > 0
 	for i, m := range members {
 		if m.State != session.TeamMemberRunning {
 			continue
@@ -119,7 +118,9 @@ func (c *Config) CheckTeamHealthFor(store *session.Store, stallThreshold time.Du
 
 	report.Members = members
 
-	if !anyLive && !hasInProgress && report.Tasks.Pending > 0 && report.Tasks.Blocked == report.Tasks.Pending {
+	// A running delegation for a team task keeps that task in_progress, so
+	// unrelated live subtasks cannot unblock the board and are ignored here.
+	if !hasInProgress && report.Tasks.Pending > 0 && report.Tasks.Blocked == report.Tasks.Pending {
 		report.BlockedDeadlock = true
 	}
 	return report, nil
