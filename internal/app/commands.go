@@ -426,9 +426,9 @@ func (r *Runner) handleSlashCommand(ctx context.Context, line string) (quit, han
 			if err != nil {
 				r.Print("[error] %v", err)
 			} else {
-				r.Print("Team mode: %v | tasks: pending=%d in_progress=%d completed=%d accepted=%d discarded=%d blocked=%d | stalled=%d pending_worktrees=%d deadlock=%v",
+				r.Print("Team mode: %v | tasks: pending=%d in_progress=%d completed=%d accepted=%d discarded=%d blocked=%d | stalled=%d orphaned=%d unattended=%d pending_worktrees=%d deadlock=%v",
 					r.App.TeamMode(), report.Tasks.Pending, report.Tasks.InProgress, report.Tasks.Completed, report.Tasks.Accepted, report.Tasks.Discarded, report.Tasks.Blocked,
-					len(report.StalledMembers), len(report.PendingWorktrees), report.BlockedDeadlock)
+					len(report.StalledMembers), len(report.OrphanedMembers), len(report.UnattendedTasks), len(report.PendingWorktrees), report.BlockedDeadlock)
 			}
 		}
 	case "/help":

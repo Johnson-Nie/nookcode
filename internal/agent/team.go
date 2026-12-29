@@ -142,6 +142,15 @@ func (c *Config) teamTask(argsJSON string) (tools.ToolResult, error) {
 			return tools.ToolResult{}, err
 		}
 		payload = t
+	case "release":
+		if c.teamRuns.taskActive(strings.TrimSpace(args.ID)) {
+			return tools.ToolResult{}, fmt.Errorf("team task %q has a running delegation; cancel it instead", args.ID)
+		}
+		t, err := c.Session.ReleaseTeamTask(args.ID)
+		if err != nil {
+			return tools.ToolResult{}, err
+		}
+		payload = t
 	case "accept", "discard":
 		t, err := c.Session.SettleTeamTask(args.ID, args.Action)
 		if err != nil {

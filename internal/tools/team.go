@@ -16,8 +16,8 @@ func TeamToolDefs() []llm.ToolDef {
 	return []llm.ToolDef{
 		llm.Tool(
 			TeamTaskTool,
-			"Manage the session's shared team task board (create, list, claim, complete, accept, discard). Accept or discard automatically cleans up any worktree attached to the task. Prefer delegating with task_id for writable work so the worktree is kept until lead accepts.",
-			`{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","enum":["create","list","claim","complete","accept","discard"]},"id":{"type":"string","minLength":1},"title":{"type":"string","minLength":1,"maxLength":512},"owner":{"type":"string","minLength":1,"maxLength":64},"depends_on":{"type":"array","items":{"type":"string","minLength":1}},"summary":{"type":"string","maxLength":4096}},"required":["action"]}`,
+			"Manage the session's shared team task board (create, list, claim, complete, release, accept, discard). release returns an in_progress task with no running delegation to pending. Accept or discard automatically cleans up any worktree attached to the task. Prefer delegating with task_id for writable work so the worktree is kept until lead accepts.",
+			`{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","enum":["create","list","claim","complete","release","accept","discard"]},"id":{"type":"string","minLength":1},"title":{"type":"string","minLength":1,"maxLength":512},"owner":{"type":"string","minLength":1,"maxLength":64},"depends_on":{"type":"array","items":{"type":"string","minLength":1}},"summary":{"type":"string","maxLength":4096}},"required":["action"]}`,
 		),
 		llm.Tool(
 			TeamSendTool,

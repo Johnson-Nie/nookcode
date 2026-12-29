@@ -80,4 +80,46 @@ func TestCheckTeamHealthDetectsStallDeadlockAndWorktrees(t *testing.T) {
 	if !report.BlockedDeadlock {
 		t.Fatalf("expected BlockedDeadlock=true, got %+v", report)
 	}
+	if len(report.OrphanedMembers) != 1 || report.OrphanedMembers[0] != "coder-stale" || len(report.StalledMembers) != 0 {
+		t.Fatalf("expected coder-stale orphaned (not stalled), got orphaned=%v stalled=%v", report.OrphanedMembers, report.StalledMembers)
+	}
+	if m, _, _ := c.Session.GetTeamMember("coder-stale"); m.State != session.TeamMemberStopped {
+		t.Fatalf("orphaned member should be marked stopped, got %+v", m)
+	}
+	if report, _ = c.CheckTeamHealth(0); len(report.OrphanedMembers) != 0 {
+		t.Fatalf("orphan should be reported once, got %v", report.OrphanedMembers)
+	}
+}
+
+func TestTeamTaskReleaseUnattendedTask(t *testing.T) {
+	c := &Config{Exec: &tools.Executor{Root: t.TempDir()}, Tools: ToolDefs(), Mode: approvalmode.Auto}
+	openSubtaskTestSession(t, c)
+	task, err := c.Session.CreateTeamTask("left behind", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Session.ClaimTeamTask(task.ID, "ghost"); err != nil {
+		t.Fatal(err)
+	}
+	report, err := c.CheckTeamHealth(0)
+	if err != nil || len(report.UnattendedTasks) != 1 || report.UnattendedTasks[0] != task.ID {
+		t.Fatalf("expected unattended %s, got %+v err=%v", task.ID, report.UnattendedTasks, err)
+	}
+	if err := c.teamRuns.reserveTask(task.ID, "inv-live"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.teamTask(`{"action":"release","id":"` + task.ID + `"}`); err == nil {
+		t.Fatal("release must be refused while a delegation holds the task")
+	}
+	c.teamRuns.releaseTask(task.ID, "inv-live")
+	if _, err := c.teamTask(`{"action":"release","id":"` + task.ID + `"}`); err != nil {
+		t.Fatal(err)
+	}
+	got, _, _ := c.Session.GetTeamTask(task.ID)
+	if got.Status != session.TeamTaskPending || got.Owner != "" {
+		t.Fatalf("expected released pending task, got %+v", got)
+	}
+	if _, err := c.teamTask(`{"action":"release","id":"` + task.ID + `"}`); err == nil {
+		t.Fatal("release of a pending task must fail")
+	}
 }

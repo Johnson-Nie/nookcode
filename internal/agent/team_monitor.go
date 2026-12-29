@@ -21,16 +21,23 @@ type TeamTaskCounts struct {
 }
 
 type TeamHealthReport struct {
-	Tasks            TeamTaskCounts       `json:"tasks"`
-	Members          []session.TeamMember `json:"members"`
-	StalledMembers   []string             `json:"stalled_members,omitempty"`
-	PendingWorktrees []string             `json:"pending_worktrees,omitempty"`
-	BlockedDeadlock  bool                 `json:"blocked_deadlock,omitempty"`
-	CheckedAt        string               `json:"checked_at"`
+	Tasks          TeamTaskCounts       `json:"tasks"`
+	Members        []session.TeamMember `json:"members"`
+	StalledMembers []string             `json:"stalled_members,omitempty"`
+	// OrphanedMembers were recorded as running but have no live run in this
+	// process (for example after a restart); the check marks them stopped.
+	OrphanedMembers []string `json:"orphaned_members,omitempty"`
+	// UnattendedTasks are in_progress with no running delegation; release,
+	// re-delegate, or complete them.
+	UnattendedTasks  []string `json:"unattended_tasks,omitempty"`
+	PendingWorktrees []string `json:"pending_worktrees,omitempty"`
+	BlockedDeadlock  bool     `json:"blocked_deadlock,omitempty"`
+	CheckedAt        string   `json:"checked_at"`
 }
 
 // CheckTeamHealth performs a deterministic (zero-LLM) inspection of the team
 // task board, registered members, live subtasks, and unaccepted worktrees.
+// Members recorded as running without a live run are marked stopped.
 func (c *Config) CheckTeamHealth(stallThreshold time.Duration) (TeamHealthReport, error) {
 	return c.CheckTeamHealthFor(c.Session, stallThreshold)
 }
@@ -67,6 +74,9 @@ func (c *Config) CheckTeamHealthFor(store *session.Store, stallThreshold time.Du
 		case session.TeamTaskInProgress:
 			report.Tasks.InProgress++
 			hasInProgress = true
+			if !c.teamRuns.taskActive(t.ID) {
+				report.UnattendedTasks = append(report.UnattendedTasks, t.ID)
+			}
 		case session.TeamTaskCompleted:
 			report.Tasks.Completed++
 			if t.WorktreeID != "" || t.WorktreeDir != "" {
@@ -83,26 +93,31 @@ func (c *Config) CheckTeamHealthFor(store *session.Store, stallThreshold time.Du
 	if err != nil {
 		return TeamHealthReport{}, err
 	}
-	report.Members = members
-
 	liveByID := make(map[string]SubtaskStatus)
 	for _, st := range c.Subtasks() {
 		liveByID[st.InvocationID] = st
 	}
 	anyLive := len(liveByID) > 0
-	for _, m := range members {
+	for i, m := range members {
 		if m.State != session.TeamMemberRunning {
 			continue
 		}
 		st, ok := liveByID[m.InvocationID]
 		if !ok {
-			report.StalledMembers = append(report.StalledMembers, m.Name)
+			m.State = session.TeamMemberStopped
+			if err := store.UpdateTeamMemberIf(m.InvocationID, m); err != nil {
+				return TeamHealthReport{}, err
+			}
+			members[i] = m
+			report.OrphanedMembers = append(report.OrphanedMembers, m.Name)
 			continue
 		}
 		if !st.LastActivityAt.IsZero() && now.Sub(st.LastActivityAt) >= stallThreshold {
 			report.StalledMembers = append(report.StalledMembers, m.Name)
 		}
 	}
+
+	report.Members = members
 
 	if !anyLive && !hasInProgress && report.Tasks.Pending > 0 && report.Tasks.Blocked == report.Tasks.Pending {
 		report.BlockedDeadlock = true

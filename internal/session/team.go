@@ -307,6 +307,34 @@ func (s *Store) RestoreTeamTask(prev TeamTask) error {
 	})
 }
 
+// ReleaseTeamTask returns an in_progress task to pending and clears its owner,
+// for example after its delegation died with the process.
+func (s *Store) ReleaseTeamTask(id string) (TeamTask, error) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return TeamTask{}, errors.New("release requires task id")
+	}
+	var updated TeamTask
+	err := s.withTeamTasks(true, func(tasks *[]TeamTask) error {
+		for i := range *tasks {
+			t := &(*tasks)[i]
+			if t.ID != id {
+				continue
+			}
+			if t.Status != TeamTaskInProgress {
+				return fmt.Errorf("task %q cannot be released in status %q", id, t.Status)
+			}
+			t.Status = TeamTaskPending
+			t.Owner = ""
+			t.UpdatedAt = nowRFC3339()
+			updated = *t
+			return nil
+		}
+		return fmt.Errorf("task %q not found", id)
+	})
+	return updated, err
+}
+
 func (s *Store) CompleteTeamTask(id, owner, summary, worktreeID, worktreeDir string) (TeamTask, error) {
 	updated, _, _, err := s.CompleteTeamTaskReplace(id, owner, summary, worktreeID, worktreeDir)
 	return updated, err

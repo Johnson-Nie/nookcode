@@ -23,7 +23,6 @@ const (
 
 const (
 	TeamMemberRunning = "running"
-	TeamMemberWaiting = "waiting"
 	TeamMemberDone    = "done"
 	TeamMemberStopped = "stopped"
 )
