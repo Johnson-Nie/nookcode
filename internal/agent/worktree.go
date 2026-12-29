@@ -32,6 +32,7 @@ type worktreeHandle struct {
 	repoRoot string
 	tmpBase  string
 	dir      string
+	root     string // dir plus the workspace's path inside the repository
 	base     string // commit the child started from; empty means HEAD
 	keep     bool
 }
@@ -111,6 +112,16 @@ func createWorktree(ctx context.Context, workspaceRoot string, keep bool) (*work
 	if _, err := runGit(ctx, repoRoot, "rev-parse", "--verify", "HEAD"); err != nil {
 		return nil, fmt.Errorf("writable delegation requires at least one commit (HEAD): %w", err)
 	}
+	// A workspace below the repository top level maps to the same
+	// subdirectory of the worktree, so the child keeps the parent's scope.
+	prefixOut, err := runGit(ctx, workspaceRoot, "rev-parse", "--show-prefix")
+	if err != nil {
+		return nil, fmt.Errorf("locate workspace inside the repository: %w", err)
+	}
+	prefix := filepath.FromSlash(strings.TrimSuffix(strings.TrimSpace(prefixOut), "/"))
+	if !filepath.IsLocal(prefix) && prefix != "" {
+		return nil, fmt.Errorf("workspace path %q is not inside the repository", prefix)
+	}
 	tmpBase, err := os.MkdirTemp("", "gmh-worktree-*")
 	if err != nil {
 		return nil, fmt.Errorf("create worktree temp dir: %w", err)
@@ -138,6 +149,12 @@ func createWorktree(ctx context.Context, workspaceRoot string, keep bool) (*work
 		return nil, fmt.Errorf("copy uncommitted changes into worktree: %w", err)
 	}
 	wt.base = base
+	wt.root = filepath.Join(canonical, prefix)
+	if err := os.MkdirAll(wt.root, 0o755); err != nil {
+		wt.keep = false
+		wt.cleanup()
+		return nil, fmt.Errorf("create workspace directory in worktree: %w", err)
+	}
 	if err := os.WriteFile(filepath.Join(tmpBase, worktreeBaseFile), []byte(base+"\n"), 0600); err != nil {
 		wt.keep = false
 		wt.cleanup()

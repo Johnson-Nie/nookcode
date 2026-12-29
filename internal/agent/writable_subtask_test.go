@@ -221,3 +221,56 @@ func TestWritableDelegateApprovalAndPlanMode(t *testing.T) {
 		t.Fatalf("expected read-only mode rejection in plan mode, got: %v", err)
 	}
 }
+
+// A workspace below the repository top level keeps its scope in the child:
+// relative paths resolve inside the same subdirectory of the worktree.
+func TestWritableSubtaskWorkspaceSubdirectory(t *testing.T) {
+	repo := initTestGitRepo(t)
+	sub := filepath.Join(repo, "sub")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sub, "inner.txt"), []byte("inner\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runGit(context.Background(), repo, "add", "sub/inner.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runGit(context.Background(), repo, "-c", "user.name=t", "-c", "user.email=t@e", "commit", "-q", "-m", "sub"); err != nil {
+		t.Fatal(err)
+	}
+	c := &Config{Exec: &tools.Executor{Root: sub}, Tools: ToolDefs(), Mode: approvalmode.Auto}
+	openSubtaskTestSession(t, c)
+
+	var readBody, receipt string
+	srv, _ := scriptedServer(t, func(i int, req scriptedRequest) (int, string) {
+		switch i {
+		case 0:
+			return 200, toolCallSSE("del-sub", tools.DelegateTool, `{"task":"add child.txt","context":"","writable":true}`)
+		case 1:
+			return 200, toolCallSSE("child-read", "read", `{"path":"inner.txt"}`)
+		case 2:
+			readBody = req.body
+			return 200, toolCallSSE("child-write", "write", `{"path":"child.txt","content":"x\n"}`)
+		case 3:
+			return 200, textSSE("done")
+		case 4:
+			receipt = req.body
+			return 200, textSSE("parent done")
+		default:
+			t.Fatalf("unexpected request %d", i)
+			return 500, ""
+		}
+	})
+	defer srv.Close()
+	c.Client = &llm.Client{API: "chat", APIKey: "k", Provider: "p", Model: "m", BaseURL: srv.URL, MaxTokens: 128}
+	if _, _, err := c.Run(context.Background(), []llm.Message{{Role: "user", Content: "delegate"}}); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if !strings.Contains(readBody, "inner") || strings.Contains(readBody, "Error") {
+		t.Fatalf("child did not resolve inner.txt inside the workspace subdirectory: %s", readBody)
+	}
+	if !strings.Contains(receipt, "sub/child.txt") {
+		t.Fatalf("child write did not land in the workspace subdirectory: %s", receipt)
+	}
+}

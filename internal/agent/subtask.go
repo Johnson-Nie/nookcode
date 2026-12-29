@@ -159,7 +159,7 @@ func (c *Config) investigationSpec(store *session.Store, inv llm.ToolInvocation,
 		HasContinuation: c.ConfirmContinuation != nil,
 	}
 	if wt != nil {
-		s.WorktreeRoot = wt.dir
+		s.WorktreeRoot = wt.root
 	}
 	if c.Exec.Guidance != nil {
 		s.GuidanceID = c.Exec.Guidance.FileID()
