@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,6 +20,8 @@ const (
 	worktreeGitTimeout    = 30 * time.Second
 	worktreeMaxDiffBytes  = 2048
 	worktreeMaxFilesBytes = 1024
+	// worktreeMaxPatchBytes bounds the full patch saved for the parent.
+	worktreeMaxPatchBytes = 16 << 20
 	// worktreeMaxUntrackedBytes bounds how much untracked (not ignored) parent
 	// content is copied into a new worktree.
 	worktreeMaxUntrackedBytes = 64 << 20
@@ -32,8 +35,10 @@ type worktreeHandle struct {
 	repoRoot string
 	tmpBase  string
 	dir      string
+	root     string // dir plus the workspace's path inside the repository
 	base     string // commit the child started from; empty means HEAD
 	keep     bool
+	patch    string // summary line naming the saved full patch, if any
 }
 
 type worktreeRegistry struct {
@@ -71,6 +76,18 @@ func (r *worktreeRegistry) list() []string {
 		out = append(out, id)
 	}
 	return out
+}
+
+// removeAll deletes every registered worktree from disk.
+func (r *worktreeRegistry) removeAll() {
+	r.mu.Lock()
+	list := r.byID
+	r.byID = nil
+	r.mu.Unlock()
+	for _, wt := range list {
+		wt.keep = false
+		wt.cleanup()
+	}
 }
 
 func (r *worktreeRegistry) clear() {
@@ -111,6 +128,16 @@ func createWorktree(ctx context.Context, workspaceRoot string, keep bool) (*work
 	if _, err := runGit(ctx, repoRoot, "rev-parse", "--verify", "HEAD"); err != nil {
 		return nil, fmt.Errorf("writable delegation requires at least one commit (HEAD): %w", err)
 	}
+	// A workspace below the repository top level maps to the same
+	// subdirectory of the worktree, so the child keeps the parent's scope.
+	prefixOut, err := runGit(ctx, workspaceRoot, "rev-parse", "--show-prefix")
+	if err != nil {
+		return nil, fmt.Errorf("locate workspace inside the repository: %w", err)
+	}
+	prefix := filepath.FromSlash(strings.TrimSuffix(strings.TrimSpace(prefixOut), "/"))
+	if !filepath.IsLocal(prefix) && prefix != "" {
+		return nil, fmt.Errorf("workspace path %q is not inside the repository", prefix)
+	}
 	tmpBase, err := os.MkdirTemp("", "gmh-worktree-*")
 	if err != nil {
 		return nil, fmt.Errorf("create worktree temp dir: %w", err)
@@ -138,6 +165,12 @@ func createWorktree(ctx context.Context, workspaceRoot string, keep bool) (*work
 		return nil, fmt.Errorf("copy uncommitted changes into worktree: %w", err)
 	}
 	wt.base = base
+	wt.root = filepath.Join(canonical, prefix)
+	if err := os.MkdirAll(wt.root, 0o755); err != nil {
+		wt.keep = false
+		wt.cleanup()
+		return nil, fmt.Errorf("create workspace directory in worktree: %w", err)
+	}
 	if err := os.WriteFile(filepath.Join(tmpBase, worktreeBaseFile), []byte(base+"\n"), 0600); err != nil {
 		wt.keep = false
 		wt.cleanup()
@@ -151,19 +184,17 @@ func createWorktree(ctx context.Context, workspaceRoot string, keep bool) (*work
 // so the child starts from what the user sees and its own changes can be
 // diffed against that commit. It returns the base commit.
 func snapshotParentChanges(ctx context.Context, repoRoot, wtDir, tmpBase string) (string, error) {
-	patch, err := runGit(ctx, repoRoot, "diff", "--binary", "--no-color", "--ignore-submodules", "HEAD")
-	if err != nil {
+	// Write the patch straight to disk: tracked binary changes can be large.
+	patchFile := filepath.Join(tmpBase, "parent.patch")
+	defer os.Remove(patchFile)
+	if _, err := runGit(ctx, repoRoot, "diff", "--binary", "--no-color", "--ignore-submodules", "--output="+patchFile, "HEAD"); err != nil {
 		return "", err
 	}
 	changed := false
-	if strings.TrimSpace(patch) != "" {
-		patchFile := filepath.Join(tmpBase, "parent.patch")
-		if err := os.WriteFile(patchFile, []byte(patch), 0600); err != nil {
-			return "", err
-		}
-		_, err := runGit(ctx, wtDir, "apply", "--binary", "--whitespace=nowarn", patchFile)
-		_ = os.Remove(patchFile)
-		if err != nil {
+	if info, err := os.Stat(patchFile); err != nil {
+		return "", err
+	} else if info.Size() > 0 {
+		if _, err := runGit(ctx, wtDir, "apply", "--binary", "--whitespace=nowarn", patchFile); err != nil {
 			return "", err
 		}
 		changed = true
@@ -177,14 +208,11 @@ func snapshotParentChanges(ctx context.Context, repoRoot, wtDir, tmpBase string)
 		if rel == "" || strings.HasSuffix(rel, "/") {
 			continue // nested repositories are listed as directories
 		}
-		n, err := copyUntracked(filepath.Join(repoRoot, rel), filepath.Join(wtDir, rel))
+		n, err := copyUntracked(filepath.Join(repoRoot, rel), filepath.Join(wtDir, rel), worktreeMaxUntrackedBytes-copied)
 		if err != nil {
 			return "", err
 		}
 		copied += n
-		if copied > worktreeMaxUntrackedBytes {
-			return "", fmt.Errorf("untracked files exceed %d bytes; commit, ignore, or remove them first", worktreeMaxUntrackedBytes)
-		}
 		changed = true
 	}
 	if !changed {
@@ -204,16 +232,16 @@ func snapshotParentChanges(ctx context.Context, repoRoot, wtDir, tmpBase string)
 	return strings.TrimSpace(head), err
 }
 
-// copyUntracked copies one regular file or symlink and returns the bytes copied.
-func copyUntracked(src, dst string) (int64, error) {
+var errUntrackedTooLarge = fmt.Errorf("untracked files exceed %d bytes; commit, ignore, or remove them first", worktreeMaxUntrackedBytes)
+
+// copyUntracked copies one regular file or symlink and returns the bytes
+// copied. It refuses, without reading past it, a file over the remaining budget.
+func copyUntracked(src, dst string, budget int64) (int64, error) {
 	info, err := os.Lstat(src)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return 0, nil // removed since it was listed
 		}
-		return 0, err
-	}
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return 0, err
 	}
 	switch {
@@ -222,16 +250,41 @@ func copyUntracked(src, dst string) (int64, error) {
 		if err != nil {
 			return 0, err
 		}
-		return 0, os.Symlink(target, dst)
-	case info.Mode().IsRegular():
-		data, err := os.ReadFile(src)
-		if err != nil {
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 			return 0, err
 		}
-		return int64(len(data)), os.WriteFile(dst, data, info.Mode().Perm())
+		return 0, os.Symlink(target, dst)
+	case info.Mode().IsRegular():
+		if info.Size() > budget {
+			return 0, errUntrackedTooLarge
+		}
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			return 0, err
+		}
+		return copyFileLimited(src, dst, info.Mode().Perm(), budget)
 	default:
 		return 0, nil
 	}
+}
+
+func copyFileLimited(src, dst string, perm os.FileMode, budget int64) (int64, error) {
+	in, err := os.Open(src)
+	if err != nil {
+		return 0, err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm)
+	if err != nil {
+		return 0, err
+	}
+	n, err := io.Copy(out, io.LimitReader(in, budget+1))
+	if closeErr := out.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil && n > budget {
+		err = errUntrackedTooLarge // the file grew after it was listed
+	}
+	return n, err
 }
 
 // changeBase returns the commit the child's changes are measured against.
@@ -270,6 +323,10 @@ func (w *worktreeHandle) summary(ctx context.Context) string {
 	} else {
 		b.WriteString("Worktree: cleaned up after run\n")
 	}
+	if w.patch != "" {
+		b.WriteString(w.patch)
+		b.WriteByte('\n')
+	}
 
 	base := w.changeBase()
 	var status string
@@ -306,6 +363,48 @@ func (w *worktreeHandle) summary(ctx context.Context) string {
 		}
 	}
 	return strings.TrimSpace(b.String())
+}
+
+// savePatch writes the child's full change set to a private file in dir (the
+// session output directory, which the parent's read tool may open) and
+// records a summary line, so changes outlive a removed worktree.
+func (w *worktreeHandle) savePatch(ctx context.Context, dir string) {
+	if w == nil || dir == "" {
+		return
+	}
+	if err := w.stageAll(ctx); err != nil {
+		w.patch = fmt.Sprintf("Full patch: not saved (%v)", err)
+		return
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		w.patch = fmt.Sprintf("Full patch: not saved (%v)", err)
+		return
+	}
+	f, err := os.CreateTemp(dir, "subtask-*.patch") // 0600
+	if err != nil {
+		w.patch = fmt.Sprintf("Full patch: not saved (%v)", err)
+		return
+	}
+	path := f.Name()
+	_ = f.Close()
+	if _, err := runGit(ctx, w.dir, "diff", "--cached", "--binary", "--no-color", "--output="+path, w.changeBase()); err != nil {
+		_ = os.Remove(path)
+		w.patch = fmt.Sprintf("Full patch: not saved (%v)", err)
+		return
+	}
+	info, err := os.Stat(path)
+	switch {
+	case err != nil:
+		_ = os.Remove(path)
+		w.patch = fmt.Sprintf("Full patch: not saved (%v)", err)
+	case info.Size() == 0:
+		_ = os.Remove(path)
+	case info.Size() > worktreeMaxPatchBytes:
+		_ = os.Remove(path)
+		w.patch = fmt.Sprintf("Full patch: not saved (%d bytes exceeds %d; use keep_worktree to inspect it)", info.Size(), worktreeMaxPatchBytes)
+	default:
+		w.patch = fmt.Sprintf("Full patch: %s (%d bytes; apply from the repository root with git apply)", path, info.Size())
+	}
 }
 
 func (w *worktreeHandle) cleanup() {

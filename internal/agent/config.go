@@ -47,6 +47,7 @@ type Config struct {
 	selectedModel  bool // this child applied investigationModel
 	activeSubtasks activeSubtasks
 	worktrees      worktreeRegistry
+	keptWorktrees  worktreeRegistry // keep_worktree without a team task; removed with the session
 	teamRuns       teamRuns
 	background     *backgroundSubtasks
 	providerRelays providerRelaySlots
@@ -259,19 +260,23 @@ func (c *Config) ResetPromptTokenState() {
 	c.sessionSync = nil
 }
 
-// ClearWorktrees drops in-memory references to kept worktrees without deleting
-// their directories on disk so resumed sessions can still inspect or settle them.
+// ClearWorktrees drops in-memory references to team task worktrees without
+// deleting their directories on disk so resumed sessions can still inspect or
+// settle them. Worktrees kept by keep_worktree without a team task have no
+// persisted owner and are removed.
 func (c *Config) ClearWorktrees() {
 	if c == nil {
 		return
 	}
 	c.worktrees.clear()
+	c.keptWorktrees.removeAll()
 }
 
 // ResetSessionState clears guards and token accounting owned by one session.
 func (c *Config) ResetSessionState() {
 	c.doomLoop = nil
 	c.worktrees.clear()
+	c.keptWorktrees.removeAll()
 	c.ResetPromptTokenState()
 	c.LastTerminalReason = ""
 	c.LastTaskOutcome = ""

@@ -134,9 +134,9 @@ default token caps and what they mean in illustrative dollars.
 (`["text"]`, or `["text", "image"]` for image input — see
 [images](images.md)).
 
-`investigationModel` on a provider selects the model for a foreground
-`delegate` subtask (read-only or writable). Background `delegate` keeps the
-parent model. Omit the field to keep the active parent model.
+`investigationModel` on a provider selects the model for a `delegate`
+subtask (read-only or writable, foreground or background). Omit the field to
+keep the active parent model.
 The ID must be that provider's `model` or one of its `models` entries,
 and it must resolve to the parent's effective base URL, with the usual
 endpoint-bound credential check.
@@ -180,7 +180,7 @@ environment variable > model value > project file > global file > the
 default, so existing flag/env usage keeps working unchanged.
 
 `bashEnv` replaces the list of environment variables inherited by Bash,
-including background and sandboxed jobs. Omit it for OS basics: `PATH`,
+including background and sandboxed jobs and Bash run by a `delegate` child. Omit it for OS basics: `PATH`,
 `HOME`, user/shell/locale/terminal names, temporary-directory variables,
 and Windows system/profile/application directories. Provider keys, arbitrary
 application variables, proxy/SSH-agent settings and shell startup variables
@@ -291,6 +291,10 @@ Each hook receives a JSON payload on stdin (`event`, `session_id`, `tool`,
 `args`, `output`, `is_error`, `workspace`). For `PreToolUse` and `Stop`, a
 non-zero exit code blocks the tool call or vetoes turn completion with the
 hook's stderr/stdout message.
+
+A `delegate` child runs the parent's `PreToolUse` and `PostToolUse` hooks for
+its own tool calls, in its working directory (the temporary worktree for a
+writable child). `Stop` and `SessionStart` stay with the parent session.
 
 ## Web Search (`webSearch`)
 

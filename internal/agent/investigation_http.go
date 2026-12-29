@@ -41,6 +41,13 @@ func (s *providerRelaySlots) slots(background bool, bgLimit int) chan struct{} {
 // Reserve before creating a pending usage marker. A previous stream gets
 // the cooperative stop interval to finish closing its response body.
 func (h *investigationHost) reservePost(ctx context.Context) error {
+	// A promoted child moves to the background lane between dispatches, so
+	// it stops competing with the next foreground child.
+	if h.nextPosts != nil && !h.postReserved {
+		if next := h.nextPosts.Swap(nil); next != nil {
+			h.posts = *next
+		}
+	}
 	if h.posts == nil {
 		return nil
 	}

@@ -75,6 +75,7 @@ type Payload struct {
 type Runner struct {
 	Workspace string
 	rules     map[string][]compiledRule
+	toolRules Config // source rules for PreToolUse/PostToolUse, for delegated children
 }
 
 type compiledRule struct {
@@ -123,12 +124,32 @@ func NewRunner(workspace string, cfg Config) (*Runner, error) {
 				command: cmd,
 				timeout: to,
 			})
+			if event == EventPreToolUse || event == EventPostToolUse {
+				if r.toolRules == nil {
+					r.toolRules = make(Config, 2)
+				}
+				r.toolRules[event] = append(r.toolRules[event], rule)
+			}
 		}
 	}
 	if len(r.rules) == 0 {
 		return nil, nil
 	}
 	return r, nil
+}
+
+// ToolHooks returns a copy of the PreToolUse and PostToolUse rules so a
+// delegated child process can enforce the same per-tool policy. Session
+// lifecycle hooks (Stop, SessionStart) stay with the parent session.
+func (r *Runner) ToolHooks() Config {
+	if r == nil || len(r.toolRules) == 0 {
+		return nil
+	}
+	out := make(Config, len(r.toolRules))
+	for event, list := range r.toolRules {
+		out[event] = append([]Rule(nil), list...)
+	}
+	return out
 }
 
 // Run executes all matching rules for p.Event in order.

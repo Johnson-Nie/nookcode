@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"nook/internal/llm"
@@ -134,7 +135,7 @@ func subtaskCacheKey(parentKey, childID string) string {
 	return parentKey + ":" + childID
 }
 
-func (c *Config) investigationSpec(store *session.Store, inv llm.ToolInvocation, history []llm.Message, intent approvalIntent, wt *worktreeHandle, profile string) (*investigationSpec, error) {
+func (c *Config) investigationSpec(store *session.Store, inv llm.ToolInvocation, history []llm.Message, intent approvalIntent, wt *worktreeHandle, profile string, pluginHooks plugins.InvestigationHooks, hooksErr error) (*investigationSpec, error) {
 	if c.Session == nil {
 		return nil, errors.New("investigation requires a parent session")
 	}
@@ -159,31 +160,24 @@ func (c *Config) investigationSpec(store *session.Store, inv llm.ToolInvocation,
 		HasContinuation: c.ConfirmContinuation != nil,
 	}
 	if wt != nil {
-		s.WorktreeRoot = wt.dir
+		s.WorktreeRoot = wt.root
 	}
 	if c.Exec.Guidance != nil {
 		s.GuidanceID = c.Exec.Guidance.FileID()
 	}
+	s.ShellHooks = c.Exec.Hooks.ToolHooks()
+	s.BashEnv, s.BashTimeout = c.Exec.BashEnv, c.Exec.BashTimeout
+	s.BashInline, s.BashHead, s.BashTail = c.Exec.BashOutputInlineMaxBytes, c.Exec.BashOutputHeadLines, c.Exec.BashOutputTailLines
 	if h := c.Client.HTTP; h != nil {
 		timeout := h.Timeout
 		s.HTTPTimeout = &timeout
 		reviewTimeout := h.Timeout
 		s.ReviewTimeout = &reviewTimeout
 	}
-	if c.Exec.Plugins != nil {
-		reg, ok := c.Exec.Plugins.(*plugins.Registry)
-		if !ok {
-			return nil, errors.New("cannot isolate the configured in-process plugin runner")
-		}
-		hooks, err := reg.InvestigationHooks()
-		if err != nil {
-			return nil, err
-		}
-		s.Hooks = hooks
-		if s.Untrusted && len(hooks.Programs) != 0 {
-			return nil, errors.New("cannot activate workspace plugins in an untrusted investigation")
-		}
+	if hooksErr != nil {
+		return nil, hooksErr
 	}
+	s.Hooks = pluginHooks
 	return s, nil
 }
 
@@ -196,6 +190,7 @@ type delegation struct {
 	specErr      error
 	model        *Config
 	posts        chan struct{}
+	nextPosts    atomic.Pointer[chan struct{}] // set when promoted to the background lane
 	inv          llm.ToolInvocation
 	ctx          context.Context
 	wt           *worktreeHandle
@@ -274,6 +269,9 @@ func (c *Config) delegate(ctx context.Context, inv llm.ToolInvocation, argsJSON 
 		if err := session.ValidateTeamMemberName(member); err != nil {
 			return res, nil, false, nil, err
 		}
+		if !toolOffered(c.Tools, tools.TeamSendTool) {
+			return res, nil, false, nil, errors.New("member requires team mode; omit member or turn team mode on")
+		}
 	}
 	if args.KeepWorktree && !args.Writable {
 		return res, nil, false, nil, errors.New("keep_worktree requires writable=true")
@@ -284,6 +282,22 @@ func (c *Config) delegate(ctx context.Context, inv llm.ToolInvocation, argsJSON 
 	if args.Background && c.background != nil && c.background.pending >= c.backgroundLimit() {
 		return res, nil, false, nil, fmt.Errorf("all %d background investigation slots are occupied", c.backgroundLimit())
 	}
+	// Validate everything that does not hold a reservation before claiming a
+	// team task or creating a worktree.
+	var history []llm.Message
+	if ref := strings.TrimSpace(args.Resume); ref != "" {
+		prior, err := c.Session.LoadSubtaskHistory(ref)
+		if err != nil {
+			return res, nil, false, nil, fmt.Errorf("resume subtask: %w", err)
+		}
+		if c.activeSubtasks.runningTranscript(ref) {
+			return res, nil, false, nil, fmt.Errorf("resume subtask: %s is still running; wait for its result first", ref)
+		}
+		history = append(history, prior...)
+	}
+	choice, resolveErr := c.resolveInvestigation()
+	unavailable := resolveErr != nil || choice.reason != ""
+	pluginHooks, hooksErr := c.investigationPluginHooks()
 	taskID := strings.TrimSpace(args.TaskID)
 	if taskID != "" {
 		task, ok, err := c.Session.GetTeamTask(taskID)
@@ -342,21 +356,13 @@ func (c *Config) delegate(ctx context.Context, inv llm.ToolInvocation, argsJSON 
 		}
 		claimedPrev = &prev
 	}
-	keepWT := args.KeepWorktree || taskID != ""
-	if args.Writable {
+	// Create the worktree only once the investigation can actually run.
+	if args.Writable && !unavailable && hooksErr == nil {
 		var err error
-		wt, err = createWorktree(ctx, c.Exec.Root, keepWT)
+		wt, err = createWorktree(ctx, c.Exec.Root, args.KeepWorktree || taskID != "")
 		if err != nil {
 			return res, nil, false, nil, err
 		}
-	}
-	var history []llm.Message
-	if strings.TrimSpace(args.Resume) != "" {
-		prior, err := c.Session.LoadSubtaskHistory(args.Resume)
-		if err != nil {
-			return res, nil, false, nil, fmt.Errorf("resume subtask: %w", err)
-		}
-		history = append(history, prior...)
 	}
 	store, err := c.Session.NewSubtask()
 	if err != nil {
@@ -372,13 +378,12 @@ func (c *Config) delegate(ctx context.Context, inv llm.ToolInvocation, argsJSON 
 			return res, nil, false, errors.Join(err, store.Close()), fmt.Errorf("save subtask input: %w", err)
 		}
 	}
-	choice, resolveErr := c.resolveInvestigation()
-	if resolveErr != nil || choice.reason != "" {
+	if unavailable {
 		res, stop, toolErr := c.finishUnavailable(ctx, store, inv, argsJSON, choice, resolveErr)
 		return res, nil, false, stop, toolErr
 	}
-	spec, specErr := c.investigationSpec(store, inv, history, intent, wt, profile)
-	if spec != nil && member != "" && toolOffered(c.Tools, tools.TeamSendTool) {
+	spec, specErr := c.investigationSpec(store, inv, history, intent, wt, profile, pluginHooks, hooksErr)
+	if spec != nil && member != "" {
 		spec.Member = member // team mode is on: give the member its mailbox tools
 	}
 	model := c
@@ -448,12 +453,13 @@ func (d *delegation) run() subtaskCompletion {
 		model = d.parent
 	}
 	host := investigationHost{
-		parent:  d.parent,
-		model:   model,
-		posts:   d.posts,
-		timeout: subtaskTimeout,
-		invID:   inv.ID,
-		steer:   d.parent.activeSubtasks.steerChannel(inv.ID),
+		parent:    d.parent,
+		model:     model,
+		posts:     d.posts,
+		nextPosts: &d.nextPosts,
+		timeout:   subtaskTimeout,
+		invID:     inv.ID,
+		steer:     d.parent.activeSubtasks.steerChannel(inv.ID),
 	}
 	if d.spec != nil && d.spec.Member != "" {
 		host.member = d.member
@@ -475,6 +481,15 @@ func (d *delegation) run() subtaskCompletion {
 		report.Status, report.Reason = "cancelled", string(TerminalAbort)
 	case errors.Is(cancelErr, context.DeadlineExceeded):
 		report.Status, report.Reason = "failed", "child_deadline"
+	}
+	if d.wt != nil && d.taskID == "" && d.parent != nil && d.parent.Exec != nil {
+		// Without a team task there is no accept step; save the full change
+		// set where the parent can read it, and track a kept worktree so it
+		// is removed with the session.
+		d.wt.savePatch(context.Background(), d.parent.Exec.OutputDir)
+		if d.wt.keep {
+			d.parent.keptWorktrees.register(d.wt)
+		}
 	}
 	baseResult, baseTruncated := report.Result, report.Truncated
 	withWorktreeSummary := func() (string, bool) {

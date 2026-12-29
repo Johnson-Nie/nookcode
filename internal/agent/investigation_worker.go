@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"nook/internal/guidance"
+	"nook/internal/hooks"
 	"nook/internal/llm"
 	"nook/internal/plugins"
 	"nook/internal/session"
@@ -42,9 +43,15 @@ type investigationSpec struct {
 	ReviewTimeout                          *time.Duration `json:",omitempty"`
 	Tools                                  []llm.ToolDef
 	Hooks                                  plugins.InvestigationHooks
-	History                                []llm.Message
-	Intent                                 approvalIntent
-	Invocation                             llm.ToolInvocation
+	// The parent's per-tool shell hooks and bash settings, so a child
+	// enforces the same PreToolUse policy and environment allowlist.
+	ShellHooks                     hooks.Config  `json:",omitempty"`
+	BashEnv                        []string      // nil = OS basics; empty = inherit none
+	BashTimeout                    time.Duration `json:",omitempty"`
+	BashInline, BashHead, BashTail int           `json:",omitempty"`
+	History                        []llm.Message
+	Intent                         approvalIntent
+	Invocation                     llm.ToolInvocation
 }
 
 type investigationRequest struct {
@@ -215,7 +222,17 @@ func (p *investigationPeer) run(ctx context.Context, s *investigationSpec) (resu
 	if s.Writable && s.WorktreeRoot != "" {
 		execRoot = s.WorktreeRoot
 	}
-	executor := &tools.Executor{InvestigationProcess: true, Root: execRoot, Sandbox: s.Sandbox, BwrapPath: s.SandboxBin, UntrustedWorkspace: s.Untrusted, ImageInput: s.ImageInput}
+	executor := &tools.Executor{InvestigationProcess: true, Root: execRoot, Sandbox: s.Sandbox, BwrapPath: s.SandboxBin, UntrustedWorkspace: s.Untrusted, ImageInput: s.ImageInput,
+		BashEnv: s.BashEnv, BashTimeout: s.BashTimeout,
+		BashOutputInlineMaxBytes: s.BashInline, BashOutputHeadLines: s.BashHead, BashOutputTailLines: s.BashTail}
+	executor.SetAudit(func(e tools.AuditEntry) { _ = store.Audit(e) })
+	if len(s.ShellHooks) != 0 {
+		runner, err := hooks.NewRunner(execRoot, s.ShellHooks)
+		if err != nil {
+			return failedInvestigation("error", fmt.Errorf("compile shell hooks: %w", err))
+		}
+		executor.Hooks = runner
+	}
 	if s.GuidanceID != "" && !s.Untrusted {
 		id, err := workspace.Identify(s.Root)
 		if err != nil || id.FileID != s.GuidanceID {

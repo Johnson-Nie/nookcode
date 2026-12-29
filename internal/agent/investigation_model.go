@@ -13,6 +13,7 @@ import (
 	"nook/internal/config"
 	"nook/internal/endpoint"
 	"nook/internal/llm"
+	"nook/internal/plugins"
 	"nook/internal/session"
 	"nook/internal/textutil"
 	"nook/internal/tools"
@@ -377,4 +378,23 @@ func collectModelSignals(v any, signals *modelSignals) {
 			collectModelSignals(child, signals)
 		}
 	}
+}
+
+// investigationPluginHooks returns the plugin hooks a child process can run.
+func (c *Config) investigationPluginHooks() (plugins.InvestigationHooks, error) {
+	if c.Exec == nil || c.Exec.Plugins == nil {
+		return plugins.InvestigationHooks{}, nil
+	}
+	reg, ok := c.Exec.Plugins.(*plugins.Registry)
+	if !ok {
+		return plugins.InvestigationHooks{}, errors.New("cannot isolate the configured in-process plugin runner")
+	}
+	hooks, err := reg.InvestigationHooks()
+	if err != nil {
+		return plugins.InvestigationHooks{}, err
+	}
+	if c.Exec.UntrustedWorkspace && len(hooks.Programs) != 0 {
+		return plugins.InvestigationHooks{}, errors.New("cannot activate workspace plugins in an untrusted investigation")
+	}
+	return hooks, nil
 }
