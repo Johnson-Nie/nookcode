@@ -134,9 +134,9 @@ default token caps and what they mean in illustrative dollars.
 (`["text"]`, or `["text", "image"]` for image input — see
 [images](images.md)).
 
-`investigationModel` on a provider selects the model for a foreground
-`delegate` subtask (read-only or writable). Background `delegate` keeps the
-parent model. Omit the field to keep the active parent model.
+`investigationModel` on a provider selects the model for a `delegate`
+subtask (read-only or writable, foreground or background). Omit the field to
+keep the active parent model.
 The ID must be that provider's `model` or one of its `models` entries,
 and it must resolve to the parent's effective base URL, with the usual
 endpoint-bound credential check.
