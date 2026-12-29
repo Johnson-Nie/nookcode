@@ -470,69 +470,38 @@ func (d *delegation) run() subtaskCompletion {
 	case errors.Is(cancelErr, context.DeadlineExceeded):
 		report.Status, report.Reason = "failed", "child_deadline"
 	}
-	var wtID, wtDir string
-	if d.wt != nil && d.wt.keep {
-		wtID, wtDir = d.wt.id, d.wt.dir
-	}
-	baseTruncated := report.Truncated
-	taskDone := false
-	if d.taskID != "" {
-		if report.Status == "completed" && d.parent != nil && d.parent.Session != nil {
-			owner := d.member
-			if owner == "" {
-				owner = inv.ID
-			}
-			// Build summary once while d.wt.keep is still true; if CompleteTeamTaskReplace
-			// rejects (e.g. task was settled mid-run), release the unowned worktree below.
-			summaryResult := report.Result
-			wtSummaryComputed := false
-			wtSummaryKept := false
-			wtSummaryTruncated := false
-			if d.wt != nil {
-				wtSummary := d.wt.summary(context.Background())
-				merged, truncated := mergeWorktreeSummary(report.Result, wtSummary, session.MaxSubtaskResultBytes)
-				summaryResult = merged
-				wtSummaryTruncated = truncated
-				wtSummaryComputed = true
-				wtSummaryKept = d.wt.keep
-			}
-			_, replacedWTID, replacedWTDir, taskErr := d.parent.Session.CompleteTeamTaskReplace(d.taskID, owner, summaryResult, wtID, wtDir)
-			if taskErr != nil {
-				if d.wt != nil && !d.keepWorktree {
-					d.wt.keep = false
-					wtID, wtDir = "", ""
-				}
-			} else {
-				taskDone = true
-				if d.wt != nil && d.wt.keep {
-					d.parent.worktrees.register(d.wt)
-				}
-				if (replacedWTID != "" && replacedWTID != wtID) || (replacedWTDir != "" && replacedWTDir != wtDir) {
-					d.parent.cleanupWorktreeRef(replacedWTID, replacedWTDir)
-				}
-			}
-			if d.wt != nil && wtSummaryComputed && d.wt.keep == wtSummaryKept {
-				report.Result = summaryResult
-				report.Truncated = baseTruncated || wtSummaryTruncated
-			} else if d.wt != nil {
-				wtSummary := d.wt.summary(context.Background())
-				merged, truncated := mergeWorktreeSummary(report.Result, wtSummary, session.MaxSubtaskResultBytes)
-				report.Result = merged
-				report.Truncated = baseTruncated || truncated
-			}
-		} else if d.wt != nil && !d.keepWorktree {
-			d.wt.keep = false
-			wtID, wtDir = "", ""
+	baseResult, baseTruncated := report.Result, report.Truncated
+	withWorktreeSummary := func() (string, bool) {
+		if d.wt == nil {
+			return baseResult, baseTruncated
 		}
+		merged, truncated := mergeWorktreeSummary(baseResult, d.wt.summary(context.Background()), session.MaxSubtaskResultBytes)
+		return merged, baseTruncated || truncated
+	}
+	// A completed team task stores the summary that names the kept worktree.
+	// If completion fails (for example the lead settled the task mid-run) and
+	// nothing else keeps the worktree, it is released and summarized again.
+	taskDone, summarized := false, false
+	if d.taskID != "" && report.Status == "completed" && d.parent != nil && d.parent.Session != nil {
+		report.Result, report.Truncated = withWorktreeSummary()
+		summarized = true
+		owner := d.member
+		if owner == "" {
+			owner = inv.ID
+		}
+		taskDone = d.completeTeamTask(owner, report.Result)
+	}
+	if d.taskID != "" && !taskDone && d.wt != nil && d.wt.keep && !d.keepWorktree {
+		d.wt.keep = false
+		summarized = false
 	}
 	d.releaseTeamTask(taskDone)
-	if d.taskID == "" || report.Status != "completed" || d.parent == nil || d.parent.Session == nil {
-		if d.wt != nil {
-			wtSummary := d.wt.summary(context.Background())
-			merged, truncated := mergeWorktreeSummary(report.Result, wtSummary, session.MaxSubtaskResultBytes)
-			report.Result = merged
-			report.Truncated = baseTruncated || truncated
-		}
+	if !summarized {
+		report.Result, report.Truncated = withWorktreeSummary()
+	}
+	var wtID string
+	if d.wt != nil && d.wt.keep {
+		wtID = d.wt.id
 	}
 	if d.member != "" && d.parent != nil && d.parent.Session != nil {
 		state := session.TeamMemberDone
@@ -591,4 +560,25 @@ func (d *delegation) releaseMember() {
 	if d.member != "" && d.parent != nil {
 		d.parent.teamRuns.releaseMember(d.member, d.inv.ID)
 	}
+}
+
+// completeTeamTask records a completed run on its team task, attaching the
+// kept worktree and cleaning up any worktree from an earlier attempt that it
+// replaces. It reports whether the task accepted the completion.
+func (d *delegation) completeTeamTask(owner, summary string) bool {
+	var wtID, wtDir string
+	if d.wt != nil && d.wt.keep {
+		wtID, wtDir = d.wt.id, d.wt.dir
+	}
+	_, replacedID, replacedDir, err := d.parent.Session.CompleteTeamTaskReplace(d.taskID, owner, summary, wtID, wtDir)
+	if err != nil {
+		return false
+	}
+	if d.wt != nil && d.wt.keep {
+		d.parent.worktrees.register(d.wt)
+	}
+	if (replacedID != "" && replacedID != wtID) || (replacedDir != "" && replacedDir != wtDir) {
+		d.parent.cleanupWorktreeRef(replacedID, replacedDir)
+	}
+	return true
 }
