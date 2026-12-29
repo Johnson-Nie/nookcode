@@ -12,6 +12,7 @@ import (
 	"nook/internal/agent"
 	"nook/internal/app"
 	"nook/internal/llm"
+	"nook/internal/plugins"
 	"nook/internal/session"
 	"nook/internal/tools"
 )
@@ -41,9 +42,11 @@ func (s *Server) handlePrompt(req Request) {
 		}
 		return
 	}
-	if name, args, ok := app.ParsePluginCommand(req.Message); ok && s.app.Plugins != nil && s.app.Plugins.HasCommand(name) {
-		s.enqueue(Request{ID: req.ID, Type: "command", Name: name, Message: args}, workControl)
-		return
+	if name, args, ok := app.ParsePluginCommand(req.Message); ok {
+		if reg := s.currentPlugins(); reg != nil && reg.HasCommand(name) {
+			s.enqueue(Request{ID: req.ID, Type: "command", Name: name, Message: args}, workControl)
+			return
+		}
 	}
 	req.TurnID = rand.Text()
 	accepted := make(chan struct{})
@@ -146,7 +149,7 @@ func (s *Server) handleQuery(req Request) {
 			s.respond(req, nil, fmt.Errorf("team_status requires an active session"))
 			return
 		}
-		report, err := s.app.Cfg.CheckTeamHealth(0)
+		report, err := s.app.Cfg.CheckTeamHealthFor(st.store, 0)
 		if err != nil {
 			s.respond(req, nil, err)
 			return
@@ -154,7 +157,7 @@ func (s *Server) handleQuery(req Request) {
 		s.respond(req, struct {
 			TeamMode bool                   `json:"team_mode"`
 			Health   agent.TeamHealthReport `json:"health"`
-		}{TeamMode: s.app.TeamMode(), Health: report}, nil)
+		}{TeamMode: st.teamMode, Health: report}, nil)
 	case "list_sessions":
 		list, err := session.List()
 		if err != nil {
@@ -257,6 +260,13 @@ func (s *Server) handleQuery(req Request) {
 	}
 }
 
+func (s *Server) currentPlugins() *plugins.Registry {
+	s.mu.Lock()
+	reg := s.state.plugins
+	s.mu.Unlock()
+	return reg
+}
+
 func (s *Server) helpPayload() helpResponse {
 	specs := app.BuiltinSlashCommands()
 	rows := make([]helpCommandRow, 0, len(specs))
@@ -270,8 +280,8 @@ func (s *Server) helpPayload() helpResponse {
 		fmt.Fprintf(&b, "  %-22s %s", sp.Usage, sp.Description)
 	}
 	var pluginCmds []string
-	if s.app != nil && s.app.Plugins != nil {
-		if names := s.app.Plugins.CommandNames(); len(names) > 0 {
+	if reg := s.currentPlugins(); reg != nil {
+		if names := reg.CommandNames(); len(names) > 0 {
 			pluginCmds = names
 			b.WriteString("\n\nPlugin commands:\n")
 			for i, name := range names {
@@ -286,10 +296,11 @@ func (s *Server) helpPayload() helpResponse {
 }
 
 func (s *Server) pluginsList() []pluginRow {
-	if s.app == nil || s.app.Plugins == nil {
+	reg := s.currentPlugins()
+	if reg == nil {
 		return []pluginRow{}
 	}
-	infos := s.app.Plugins.Infos()
+	infos := reg.Infos()
 	list := make([]pluginRow, 0, len(infos))
 	for _, info := range infos {
 		list = append(list, pluginRow{
@@ -517,6 +528,9 @@ func (s *Server) execControl(ctx context.Context, req Request) (data any, refres
 		return commandResponse{OK: true, Output: out}, true, nil
 	case "reload_plugins":
 		errs := s.app.ReloadPlugins(ctx)
+		s.mu.Lock()
+		s.state.plugins = s.app.Plugins
+		s.mu.Unlock()
 		warnings := make([]string, 0, len(errs))
 		for _, err := range errs {
 			warnings = append(warnings, err.Error())

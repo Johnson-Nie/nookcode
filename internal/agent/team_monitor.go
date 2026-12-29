@@ -32,7 +32,14 @@ type TeamHealthReport struct {
 // CheckTeamHealth performs a deterministic (zero-LLM) inspection of the team
 // task board, registered members, live subtasks, and unaccepted worktrees.
 func (c *Config) CheckTeamHealth(stallThreshold time.Duration) (TeamHealthReport, error) {
-	if c.Session == nil {
+	return c.CheckTeamHealthFor(c.Session, stallThreshold)
+}
+
+// CheckTeamHealthFor inspects team state stored in store against this Config's
+// active subtasks. Callers on concurrent goroutines (such as RPC query handlers)
+// pass their snapshotted *session.Store to avoid racing on Config.Session.
+func (c *Config) CheckTeamHealthFor(store *session.Store, stallThreshold time.Duration) (TeamHealthReport, error) {
+	if store == nil {
 		return TeamHealthReport{}, fmt.Errorf("team_status requires an active session")
 	}
 	if stallThreshold <= 0 {
@@ -41,7 +48,7 @@ func (c *Config) CheckTeamHealth(stallThreshold time.Duration) (TeamHealthReport
 	now := time.Now().UTC()
 	report := TeamHealthReport{CheckedAt: now.Format(time.RFC3339Nano)}
 
-	tasks, err := c.Session.ListTeamTasks()
+	tasks, err := store.ListTeamTasks()
 	if err != nil {
 		return TeamHealthReport{}, err
 	}
@@ -72,7 +79,7 @@ func (c *Config) CheckTeamHealth(stallThreshold time.Duration) (TeamHealthReport
 		}
 	}
 
-	members, err := c.Session.ListTeamMembers()
+	members, err := store.ListTeamMembers()
 	if err != nil {
 		return TeamHealthReport{}, err
 	}

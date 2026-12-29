@@ -27,6 +27,7 @@ import (
 	"nook/internal/agent"
 	"nook/internal/app"
 	"nook/internal/llm"
+	"nook/internal/plugins"
 	"nook/internal/session"
 )
 
@@ -64,6 +65,8 @@ type serverState struct {
 	contextWindow, maxTokens int
 	maxSteps                 int
 	toolMode                 string
+	teamMode                 bool
+	plugins                  *plugins.Registry
 	store                    *session.Store
 	status                   app.StatusSnapshot
 }
@@ -383,6 +386,8 @@ func (s *Server) refreshState() {
 	s.state.sessionUsage = s.runner.SessionUsage
 	s.state.runUsage = s.runner.RunUsage
 	s.state.toolMode = string(s.runner.App.ToolMode())
+	s.state.teamMode = s.runner.App.TeamMode()
+	s.state.plugins = s.runner.App.Plugins
 	s.state.model, s.state.api = s.app.Cfg.Client.Model, s.app.Cfg.Client.API
 	s.state.mode, s.state.root = s.app.Cfg.ApprovalMode(), s.app.Root
 	s.state.workspaceTrusted = s.app.WorkspaceTrusted

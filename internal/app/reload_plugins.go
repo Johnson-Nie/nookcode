@@ -55,9 +55,15 @@ func (a *App) ReloadPlugins(ctx context.Context) []error {
 		if deferTools && a.Config != nil {
 			all, deferred = agent.PartitionDeferredToolsWithCore(all, a.Config.CoreTools, a.Config.EagerTools)
 		}
+		if a.TeamMode() {
+			all = append(all, tools.TeamToolDefs()...)
+		}
 		a.allTools = all
+		a.Cfg.Tools = a.allTools
 		a.Cfg.DeferredTools = deferred
-		_ = a.SetToolMode(a.ToolMode())
+		if a.baseSystem != "" {
+			a.Cfg.System = a.baseSystem + agent.BuildDeferredDirectory(deferred)
+		}
 	}
 	for _, err := range errs {
 		fmt.Fprintf(os.Stderr, "warning: plugin: %v\n", err)

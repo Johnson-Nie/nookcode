@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"nook/internal/agent"
 	"nook/internal/approvalmode"
@@ -66,9 +67,11 @@ type App struct {
 	// or ToolModePlan — NOT Cfg.Mode, the approval mode).
 	toolMode agent.ToolMode
 	// teamMode tracks whether opt-in team coordination tools are loaded.
-	teamMode bool
+	teamMode atomic.Bool
 	// allTools is the full immutable tool list kept stable on Cfg.Tools across mode switches.
 	allTools []llm.ToolDef
+	// baseSystem is the startup system prompt before the deferred-tool directory is appended.
+	baseSystem string
 	// pendingReminder is a reminder for the next turn snapshot set by a mode switch.
 	pendingReminder string
 	// Writers with undelivered jobs remain owned across session switches.
@@ -242,7 +245,7 @@ func (a *App) ToolMode() agent.ToolMode {
 
 // TeamMode reports whether opt-in team coordination tools are currently loaded.
 func (a *App) TeamMode() bool {
-	return a != nil && a.teamMode
+	return a != nil && a.teamMode.Load()
 }
 
 func isTeamToolName(name string) bool {
@@ -257,10 +260,10 @@ func isTeamToolName(name string) bool {
 // SetTeamMode dynamically attaches or detaches tools.TeamToolDefs() so normal
 // single-agent sessions pay zero token/context overhead until /team on (or -team).
 func (a *App) SetTeamMode(enabled bool) {
-	if a == nil || a.teamMode == enabled {
+	if a == nil || a.teamMode.Load() == enabled {
 		return
 	}
-	a.teamMode = enabled
+	a.teamMode.Store(enabled)
 	filtered := slices.DeleteFunc(slices.Clone(a.allTools), func(d llm.ToolDef) bool {
 		return isTeamToolName(d.Function.Name)
 	})
