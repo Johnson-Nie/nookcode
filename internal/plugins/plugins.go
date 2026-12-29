@@ -279,11 +279,11 @@ func Discover(ctx context.Context, root string, disabled []string, trusted bool)
 			if seen[name] {
 				continue
 			}
-			seen[name] = true
 			if !src.trusted {
 				reg.infos = append(reg.infos, Info{Name: name, Scope: src.scope, State: "disabled", Reason: "workspace is untrusted"})
 				continue
 			}
+			seen[name] = true
 			isDisabled := loadingOff || disabledSet[name]
 			result := loadInitial(ctx, filepath.Join(src.dir, name), isDisabled)
 			if isDisabled {
