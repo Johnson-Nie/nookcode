@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -69,5 +70,24 @@ func TestCreateWorktreeCleanParentStartsAtHead(t *testing.T) {
 	}
 	if wt.base != strings.TrimSpace(head) {
 		t.Fatalf("clean parent: base=%s want HEAD %s", wt.base, head)
+	}
+}
+
+func TestCopyUntrackedRefusesFileOverBudgetBeforeReading(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "big.bin")
+	if err := os.WriteFile(src, make([]byte, 100), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(dir, "out", "big.bin")
+	if _, err := copyUntracked(src, dst, 10); !errors.Is(err, errUntrackedTooLarge) {
+		t.Fatalf("err = %v, want errUntrackedTooLarge", err)
+	}
+	if _, err := os.Lstat(dst); !os.IsNotExist(err) {
+		t.Fatalf("over-budget file was copied: %v", err)
+	}
+	n, err := copyUntracked(src, dst, 100)
+	if err != nil || n != 100 {
+		t.Fatalf("copy within budget: n=%d err=%v", n, err)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -168,19 +169,17 @@ func createWorktree(ctx context.Context, workspaceRoot string, keep bool) (*work
 // so the child starts from what the user sees and its own changes can be
 // diffed against that commit. It returns the base commit.
 func snapshotParentChanges(ctx context.Context, repoRoot, wtDir, tmpBase string) (string, error) {
-	patch, err := runGit(ctx, repoRoot, "diff", "--binary", "--no-color", "--ignore-submodules", "HEAD")
-	if err != nil {
+	// Write the patch straight to disk: tracked binary changes can be large.
+	patchFile := filepath.Join(tmpBase, "parent.patch")
+	defer os.Remove(patchFile)
+	if _, err := runGit(ctx, repoRoot, "diff", "--binary", "--no-color", "--ignore-submodules", "--output="+patchFile, "HEAD"); err != nil {
 		return "", err
 	}
 	changed := false
-	if strings.TrimSpace(patch) != "" {
-		patchFile := filepath.Join(tmpBase, "parent.patch")
-		if err := os.WriteFile(patchFile, []byte(patch), 0600); err != nil {
-			return "", err
-		}
-		_, err := runGit(ctx, wtDir, "apply", "--binary", "--whitespace=nowarn", patchFile)
-		_ = os.Remove(patchFile)
-		if err != nil {
+	if info, err := os.Stat(patchFile); err != nil {
+		return "", err
+	} else if info.Size() > 0 {
+		if _, err := runGit(ctx, wtDir, "apply", "--binary", "--whitespace=nowarn", patchFile); err != nil {
 			return "", err
 		}
 		changed = true
@@ -194,14 +193,11 @@ func snapshotParentChanges(ctx context.Context, repoRoot, wtDir, tmpBase string)
 		if rel == "" || strings.HasSuffix(rel, "/") {
 			continue // nested repositories are listed as directories
 		}
-		n, err := copyUntracked(filepath.Join(repoRoot, rel), filepath.Join(wtDir, rel))
+		n, err := copyUntracked(filepath.Join(repoRoot, rel), filepath.Join(wtDir, rel), worktreeMaxUntrackedBytes-copied)
 		if err != nil {
 			return "", err
 		}
 		copied += n
-		if copied > worktreeMaxUntrackedBytes {
-			return "", fmt.Errorf("untracked files exceed %d bytes; commit, ignore, or remove them first", worktreeMaxUntrackedBytes)
-		}
 		changed = true
 	}
 	if !changed {
@@ -221,16 +217,16 @@ func snapshotParentChanges(ctx context.Context, repoRoot, wtDir, tmpBase string)
 	return strings.TrimSpace(head), err
 }
 
-// copyUntracked copies one regular file or symlink and returns the bytes copied.
-func copyUntracked(src, dst string) (int64, error) {
+var errUntrackedTooLarge = fmt.Errorf("untracked files exceed %d bytes; commit, ignore, or remove them first", worktreeMaxUntrackedBytes)
+
+// copyUntracked copies one regular file or symlink and returns the bytes
+// copied. It refuses, without reading past it, a file over the remaining budget.
+func copyUntracked(src, dst string, budget int64) (int64, error) {
 	info, err := os.Lstat(src)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return 0, nil // removed since it was listed
 		}
-		return 0, err
-	}
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return 0, err
 	}
 	switch {
@@ -239,16 +235,41 @@ func copyUntracked(src, dst string) (int64, error) {
 		if err != nil {
 			return 0, err
 		}
-		return 0, os.Symlink(target, dst)
-	case info.Mode().IsRegular():
-		data, err := os.ReadFile(src)
-		if err != nil {
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 			return 0, err
 		}
-		return int64(len(data)), os.WriteFile(dst, data, info.Mode().Perm())
+		return 0, os.Symlink(target, dst)
+	case info.Mode().IsRegular():
+		if info.Size() > budget {
+			return 0, errUntrackedTooLarge
+		}
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			return 0, err
+		}
+		return copyFileLimited(src, dst, info.Mode().Perm(), budget)
 	default:
 		return 0, nil
 	}
+}
+
+func copyFileLimited(src, dst string, perm os.FileMode, budget int64) (int64, error) {
+	in, err := os.Open(src)
+	if err != nil {
+		return 0, err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm)
+	if err != nil {
+		return 0, err
+	}
+	n, err := io.Copy(out, io.LimitReader(in, budget+1))
+	if closeErr := out.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil && n > budget {
+		err = errUntrackedTooLarge // the file grew after it was listed
+	}
+	return n, err
 }
 
 // changeBase returns the commit the child's changes are measured against.
