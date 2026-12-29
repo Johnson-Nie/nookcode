@@ -13,8 +13,9 @@ import (
 )
 
 const (
-	teamDirName   = "team"
-	teamTasksFile = "tasks.json"
+	teamDirName       = "team"
+	teamTasksFile     = "tasks.json"
+	maxTeamStateBytes = 4 * 1024 * 1024
 )
 
 const (
@@ -75,20 +76,33 @@ func (s *Store) withTeamTasks(mutate bool, fn func(tasks *[]TeamTask) error) err
 		defer dir.Close()
 
 		var tasks []TeamTask
-		f, err := dir.OpenFile(teamTasksFile, os.O_RDONLY, 0)
-		if err == nil {
-			data, readErr := io.ReadAll(f)
+		info, statErr := checkRootRegularOrMissing(dir, teamTasksFile, "team tasks")
+		if statErr != nil {
+			return statErr
+		}
+		if info != nil {
+			f, err := dir.OpenFile(teamTasksFile, os.O_RDONLY|metadataReadFlags, 0)
+			if err != nil {
+				return err
+			}
+			opened, err := f.Stat()
+			if err != nil || !os.SameFile(info, opened) || checkTranscriptLinks(f) != nil {
+				_ = f.Close()
+				return fmt.Errorf("%s changed or has unsafe links", teamTasksFile)
+			}
+			data, readErr := io.ReadAll(io.LimitReader(f, maxTeamStateBytes+1))
 			_ = f.Close()
 			if readErr != nil {
 				return readErr
+			}
+			if len(data) > maxTeamStateBytes {
+				return fmt.Errorf("%s exceeds %d-byte limit", teamTasksFile, maxTeamStateBytes)
 			}
 			if len(strings.TrimSpace(string(data))) > 0 {
 				if err := json.Unmarshal(data, &tasks); err != nil {
 					return fmt.Errorf("parse %s: %w", teamTasksFile, err)
 				}
 			}
-		} else if !os.IsNotExist(err) {
-			return err
 		}
 
 		if err := fn(&tasks); err != nil {
@@ -172,6 +186,26 @@ func (s *Store) ListTeamTasks() ([]TeamTask, error) {
 	return out, err
 }
 
+func (s *Store) GetTeamTask(id string) (TeamTask, bool, error) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return TeamTask{}, false, errors.New("team task id is empty")
+	}
+	var found TeamTask
+	var ok bool
+	err := s.withTeamTasks(false, func(tasks *[]TeamTask) error {
+		for _, t := range *tasks {
+			if t.ID == id {
+				found = t
+				ok = true
+				return nil
+			}
+		}
+		return nil
+	})
+	return found, ok, err
+}
+
 func (s *Store) ClaimTeamTask(id, owner string) (TeamTask, error) {
 	id = strings.TrimSpace(id)
 	owner = strings.TrimSpace(owner)
@@ -207,12 +241,21 @@ func (s *Store) ClaimTeamTask(id, owner string) (TeamTask, error) {
 }
 
 func (s *Store) CompleteTeamTask(id, owner, summary, worktreeID, worktreeDir string) (TeamTask, error) {
+	updated, _, _, err := s.CompleteTeamTaskReplace(id, owner, summary, worktreeID, worktreeDir)
+	return updated, err
+}
+
+// CompleteTeamTaskReplace marks a task completed and returns any previous
+// worktree attachment replaced by the new worktreeID/worktreeDir so callers
+// can clean up the superseded worktree without leaking it.
+func (s *Store) CompleteTeamTaskReplace(id, owner, summary, worktreeID, worktreeDir string) (updated TeamTask, replacedWTID, replacedWTDir string, err error) {
 	id = strings.TrimSpace(id)
 	if id == "" {
-		return TeamTask{}, errors.New("complete requires task id")
+		return TeamTask{}, "", "", errors.New("complete requires task id")
 	}
-	var updated TeamTask
-	err := s.withTeamTasks(true, func(tasks *[]TeamTask) error {
+	worktreeID = strings.TrimSpace(worktreeID)
+	worktreeDir = strings.TrimSpace(worktreeDir)
+	err = s.withTeamTasks(true, func(tasks *[]TeamTask) error {
 		for i := range *tasks {
 			if (*tasks)[i].ID != id {
 				continue
@@ -228,10 +271,16 @@ func (s *Store) CompleteTeamTask(id, owner, summary, worktreeID, worktreeDir str
 				t.ResultSummary = strings.TrimSpace(summary)
 			}
 			if worktreeID != "" {
-				t.WorktreeID = strings.TrimSpace(worktreeID)
+				if t.WorktreeID != "" && t.WorktreeID != worktreeID {
+					replacedWTID, replacedWTDir = t.WorktreeID, t.WorktreeDir
+				}
+				t.WorktreeID = worktreeID
 			}
 			if worktreeDir != "" {
-				t.WorktreeDir = strings.TrimSpace(worktreeDir)
+				if replacedWTDir == "" && t.WorktreeDir != "" && t.WorktreeDir != worktreeDir {
+					replacedWTDir = t.WorktreeDir
+				}
+				t.WorktreeDir = worktreeDir
 			}
 			t.Status = TeamTaskCompleted
 			t.UpdatedAt = nowRFC3339()
@@ -240,7 +289,7 @@ func (s *Store) CompleteTeamTask(id, owner, summary, worktreeID, worktreeDir str
 		}
 		return fmt.Errorf("task %q not found", id)
 	})
-	return updated, err
+	return updated, replacedWTID, replacedWTDir, err
 }
 
 func (s *Store) SettleTeamTask(id, action string) (TeamTask, error) {

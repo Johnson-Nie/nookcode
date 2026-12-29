@@ -1,6 +1,13 @@
 package session
 
-import "testing"
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
 
 func TestTeamMembersAndMailbox(t *testing.T) {
 	setTestHome(t, t.TempDir())
@@ -44,5 +51,70 @@ func TestTeamMembersAndMailbox(t *testing.T) {
 	leadMsgs, err := s.ReadTeamMailbox("")
 	if err != nil || len(leadMsgs) != 1 || leadMsgs[0].Body != "ready for review" {
 		t.Fatalf("unexpected lead mailbox: %+v err=%v", leadMsgs, err)
+	}
+
+	// Reject oversized body.
+	if _, err := s.SendTeamMessage("lead", "backend", strings.Repeat("x", maxTeamMessageBytes+1)); err == nil {
+		t.Fatal("expected oversized team message error")
+	}
+
+	// Tail cap retains only the latest maxTeamMailboxMessages and reports truncated=true.
+	total := maxTeamMailboxMessages + 5
+	for i := range total {
+		if _, err := s.SendTeamMessage("lead", "worker", fmt.Sprintf("msg-%d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tail, truncated, err := s.ReadTeamMailboxTail("worker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !truncated || len(tail) != maxTeamMailboxMessages {
+		t.Fatalf("truncated=%v len=%d want true/%d", truncated, len(tail), maxTeamMailboxMessages)
+	}
+	if tail[0].Body != "msg-5" || tail[len(tail)-1].Body != fmt.Sprintf("msg-%d", total-1) {
+		t.Fatalf("unexpected tail range: first=%q last=%q", tail[0].Body, tail[len(tail)-1].Body)
+	}
+}
+
+func TestReadTeamMailboxTailSkipsOversizedLine(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	s, err := New("team-mb-oversized")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	mbDir := filepath.Join(s.familyDirLocked(), teamDirName, teamMailboxDir)
+	if err := os.MkdirAll(mbDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	early, err := json.Marshal(TeamMessage{From: "lead", To: "worker", Body: "early", Timestamp: nowRFC3339()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	huge, err := json.Marshal(TeamMessage{From: "lead", To: "worker", Body: strings.Repeat("z", maxTeamMailboxBytes+1024), Timestamp: nowRFC3339()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	late, err := json.Marshal(TeamMessage{From: "lead", To: "worker", Body: "late", Timestamp: nowRFC3339()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := append(append(append(append([]byte{}, early...), '\n'), huge...), '\n')
+	content = append(append(content, late...), '\n')
+	if err := os.WriteFile(filepath.Join(mbDir, "worker.jsonl"), content, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	tail, truncated, err := s.ReadTeamMailboxTail("worker")
+	if err != nil {
+		t.Fatalf("ReadTeamMailboxTail failed: %v", err)
+	}
+	if !truncated {
+		t.Fatal("expected truncated=true when an oversized line is skipped")
+	}
+	if len(tail) != 1 || tail[0].Body != "late" {
+		t.Fatalf("expected only trailing message after oversized line, got %+v", tail)
 	}
 }

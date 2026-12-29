@@ -14,8 +14,11 @@ import (
 )
 
 const (
-	teamMembersFile = "members.json"
-	teamMailboxDir  = "mailbox"
+	teamMembersFile        = "members.json"
+	teamMailboxDir         = "mailbox"
+	maxTeamMessageBytes    = 8192
+	maxTeamMailboxMessages = 200
+	maxTeamMailboxBytes    = 256 * 1024
 )
 
 const (
@@ -82,20 +85,33 @@ func (s *Store) withTeamMembers(mutate bool, fn func(members *[]TeamMember) erro
 		defer dir.Close()
 
 		var members []TeamMember
-		f, err := dir.OpenFile(teamMembersFile, os.O_RDONLY, 0)
-		if err == nil {
-			data, readErr := io.ReadAll(f)
+		info, statErr := checkRootRegularOrMissing(dir, teamMembersFile, "team members")
+		if statErr != nil {
+			return statErr
+		}
+		if info != nil {
+			f, err := dir.OpenFile(teamMembersFile, os.O_RDONLY|metadataReadFlags, 0)
+			if err != nil {
+				return err
+			}
+			opened, err := f.Stat()
+			if err != nil || !os.SameFile(info, opened) || checkTranscriptLinks(f) != nil {
+				_ = f.Close()
+				return fmt.Errorf("%s changed or has unsafe links", teamMembersFile)
+			}
+			data, readErr := io.ReadAll(io.LimitReader(f, maxTeamStateBytes+1))
 			_ = f.Close()
 			if readErr != nil {
 				return readErr
+			}
+			if len(data) > maxTeamStateBytes {
+				return fmt.Errorf("%s exceeds %d-byte limit", teamMembersFile, maxTeamStateBytes)
 			}
 			if len(strings.TrimSpace(string(data))) > 0 {
 				if err := json.Unmarshal(data, &members); err != nil {
 					return fmt.Errorf("parse %s: %w", teamMembersFile, err)
 				}
 			}
-		} else if !os.IsNotExist(err) {
-			return err
 		}
 
 		if err := fn(&members); err != nil {
@@ -196,6 +212,9 @@ func (s *Store) SendTeamMessage(from, to, body string) (TeamMessage, error) {
 	if body == "" {
 		return TeamMessage{}, errors.New("team message body cannot be empty")
 	}
+	if len(body) > maxTeamMessageBytes {
+		return TeamMessage{}, fmt.Errorf("team message body exceeds %d-byte limit", maxTeamMessageBytes)
+	}
 	msg := TeamMessage{From: from, To: to, Body: body, Timestamp: nowRFC3339()}
 	line, err := json.Marshal(msg)
 	if err != nil {
@@ -218,9 +237,19 @@ func (s *Store) SendTeamMessage(from, to, body string) (TeamMessage, error) {
 			return err
 		}
 		defer mbDir.Close()
-		f, err := mbDir.OpenFile(to+".jsonl", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+		fileName := to + ".jsonl"
+		info, err := checkRootRegularOrMissing(mbDir, fileName, "team mailbox")
 		if err != nil {
 			return err
+		}
+		f, err := mbDir.OpenFile(fileName, os.O_CREATE|os.O_APPEND|os.O_WRONLY|metadataReadFlags, 0600)
+		if err != nil {
+			return err
+		}
+		opened, err := f.Stat()
+		if err != nil || (info != nil && !os.SameFile(info, opened)) || checkTranscriptLinks(f) != nil {
+			_ = f.Close()
+			return fmt.Errorf("mailbox %s changed or has unsafe links", fileName)
 		}
 		if _, err := f.Write(line); err != nil {
 			return errors.Join(err, f.Close())
@@ -231,14 +260,23 @@ func (s *Store) SendTeamMessage(from, to, body string) (TeamMessage, error) {
 }
 
 func (s *Store) ReadTeamMailbox(name string) ([]TeamMessage, error) {
+	msgs, _, err := s.ReadTeamMailboxTail(name)
+	return msgs, err
+}
+
+// ReadTeamMailboxTail returns up to the most recent maxTeamMailboxMessages
+// messages fitting within maxTeamMailboxBytes, reporting truncated=true if
+// older (or oversized) entries were omitted.
+func (s *Store) ReadTeamMailboxTail(name string) ([]TeamMessage, bool, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		name = "lead"
 	}
 	if err := ValidateTeamMemberName(name); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	var out []TeamMessage
+	truncated := false
 	err := s.withOpenManagementLock(func() error {
 		family, _, err := s.openFamilyRootLocked(false)
 		if err != nil {
@@ -264,7 +302,15 @@ func (s *Store) ReadTeamMailbox(name string) ([]TeamMessage, error) {
 			return err
 		}
 		defer mbDir.Close()
-		f, err := mbDir.OpenFile(name+".jsonl", os.O_RDONLY, 0)
+		fileName := name + ".jsonl"
+		info, err := checkRootRegularOrMissing(mbDir, fileName, "team mailbox")
+		if err != nil {
+			return err
+		}
+		if info == nil {
+			return nil
+		}
+		f, err := mbDir.OpenFile(fileName, os.O_RDONLY|metadataReadFlags, 0)
 		if err != nil {
 			if os.IsNotExist(err) {
 				return nil
@@ -272,8 +318,14 @@ func (s *Store) ReadTeamMailbox(name string) ([]TeamMessage, error) {
 			return err
 		}
 		defer f.Close()
+		opened, err := f.Stat()
+		if err != nil || !os.SameFile(info, opened) || checkTranscriptLinks(f) != nil {
+			return fmt.Errorf("mailbox %s changed or has unsafe links", fileName)
+		}
 		scanner := bufio.NewScanner(f)
 		scanner.Buffer(make([]byte, 16*1024), maxRecordBytes)
+		var sizes []int
+		totalBytes := 0
 		for scanner.Scan() {
 			raw := bytes.TrimSpace(scanner.Bytes())
 			if len(raw) == 0 {
@@ -283,9 +335,33 @@ func (s *Store) ReadTeamMailbox(name string) ([]TeamMessage, error) {
 			if err := json.Unmarshal(raw, &m); err != nil {
 				return fmt.Errorf("parse mailbox %s: %w", name, err)
 			}
+			sz := len(raw)
+			if sz > maxTeamMailboxBytes {
+				out = nil
+				sizes = nil
+				totalBytes = 0
+				truncated = true
+				continue
+			}
 			out = append(out, m)
+			sizes = append(sizes, sz)
+			totalBytes += sz
+			drop := 0
+			for len(out)-drop > maxTeamMailboxMessages || totalBytes > maxTeamMailboxBytes {
+				totalBytes -= sizes[drop]
+				drop++
+				truncated = true
+			}
+			if drop > 0 {
+				kept := len(out) - drop
+				copy(out, out[drop:])
+				clear(out[kept:])
+				out = out[:kept]
+				copy(sizes, sizes[drop:])
+				sizes = sizes[:kept]
+			}
 		}
 		return scanner.Err()
 	})
-	return out, err
+	return out, truncated, err
 }
