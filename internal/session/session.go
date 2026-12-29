@@ -716,10 +716,14 @@ func loadTranscript(id, path string) ([]llm.Message, error) {
 		return nil, fmt.Errorf("cannot open session %s: %w", id, err)
 	}
 	defer f.Close()
+	return replayTranscript(f, "")
+}
+
+func replayTranscript(f io.Reader, expectedOutputID string) ([]llm.Message, error) {
 	var msgs []llm.Message
 	var replayErr error
 	seenRecord := false
-	_, _, _, err = scanRecords(f, func(line []byte, m llm.Message) {
+	_, _, _, err := scanRecords(f, func(line []byte, m llm.Message) {
 		if replayErr != nil {
 			return
 		}
@@ -730,7 +734,19 @@ func loadTranscript(id, path string) ([]llm.Message, error) {
 				replayErr = fmt.Errorf("session header must be the first record")
 				return
 			}
-			_, replayErr = decodeHeader(line)
+			h, err := decodeHeader(line)
+			if err != nil {
+				replayErr = err
+				return
+			}
+			if expectedOutputID != "" && (h == nil || h.OutputID != expectedOutputID) {
+				replayErr = fmt.Errorf("transcript belongs to a different session family")
+				return
+			}
+			return
+		}
+		if expectedOutputID != "" && first {
+			replayErr = fmt.Errorf("missing transcript header")
 			return
 		}
 		if m.Role == invocationMarkerRole {

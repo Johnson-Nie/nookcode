@@ -1,7 +1,6 @@
 package session
 
 import (
-	"bufio"
 	"bytes"
 	"crypto/rand"
 	"encoding/json"
@@ -23,6 +22,7 @@ const subtaskStartRole = "__subtask_started__"
 const subtaskFinalRole = "__subtask_finalized__"
 const thinkingRole = "__thinking__"
 const maxThinkingRecordBytes = 256 * 1024
+const maxSubtaskResumeBytes = 8 * 1024 * 1024
 const subtaskDir = "subtasks"
 
 // NewSubtask creates a foreground transcript in the parent's stable output
@@ -144,7 +144,11 @@ func (s *Store) AppendThinking(text string) error {
 		return nil
 	}
 	if len(text) > maxThinkingRecordBytes {
-		text = text[:maxThinkingRecordBytes]
+		cut := maxThinkingRecordBytes
+		for cut > 0 && !utf8.RuneStart(text[cut]) {
+			cut--
+		}
+		text = text[:cut]
 	}
 	return s.Append(llm.Message{Role: thinkingRole, Content: text})
 }
@@ -286,30 +290,18 @@ func (s *Store) LoadSubtaskHistory(ref string) ([]llm.Message, error) {
 		return nil, err
 	}
 
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 64*1024), maxRecordBytes)
-	var history []llm.Message
-	first := true
-	for scanner.Scan() {
-		line := bytes.TrimSpace(scanner.Bytes())
-		if len(line) == 0 {
-			continue
-		}
-		if first {
-			first = false
-			continue // skip session header
-		}
-		var m llm.Message
-		if err := json.Unmarshal(line, &m); err != nil {
-			continue
-		}
-		switch m.Role {
-		case "user", "assistant", "tool":
-			history = append(history, m)
-		}
+	expectedOutputID := s.ID
+	if s.header != nil && s.header.OutputID != "" {
+		expectedOutputID = s.header.OutputID
 	}
-	if err := scanner.Err(); err != nil {
+	history, err := replayTranscript(f, expectedOutputID)
+	if err != nil {
 		return nil, fmt.Errorf("read subtask transcript %q: %w", id, err)
+	}
+	if encoded, err := json.Marshal(history); err != nil {
+		return nil, fmt.Errorf("encode subtask transcript %q: %w", id, err)
+	} else if len(encoded) > maxSubtaskResumeBytes {
+		return nil, fmt.Errorf("subtask transcript %q exceeds the %d-byte resume limit", id, maxSubtaskResumeBytes)
 	}
 	return history, nil
 }
