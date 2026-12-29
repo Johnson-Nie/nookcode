@@ -240,6 +240,73 @@ func (s *Store) ClaimTeamTask(id, owner string) (TeamTask, error) {
 	return updated, err
 }
 
+// StartTeamTask moves a task to in_progress for a delegated run. A pending task
+// must have every dependency completed or accepted. An in_progress task (for
+// example one the lead claimed first) or a completed task being reworked may be
+// restarted; callers must ensure no other live run holds the task. prev is the
+// task as it was before the call so a failed run can restore it.
+func (s *Store) StartTeamTask(id, owner string) (prev, updated TeamTask, err error) {
+	id = strings.TrimSpace(id)
+	owner = strings.TrimSpace(owner)
+	if id == "" || owner == "" {
+		return TeamTask{}, TeamTask{}, errors.New("start requires task id and owner")
+	}
+	err = s.withTeamTasks(true, func(tasks *[]TeamTask) error {
+		byID := make(map[string]TeamTask, len(*tasks))
+		for _, t := range *tasks {
+			byID[t.ID] = t
+		}
+		for i := range *tasks {
+			if (*tasks)[i].ID != id {
+				continue
+			}
+			t := &(*tasks)[i]
+			switch t.Status {
+			case TeamTaskPending:
+				if TeamTaskBlocked(*t, byID) {
+					return fmt.Errorf("task %q is blocked by unfinished dependencies", id)
+				}
+			case TeamTaskInProgress, TeamTaskCompleted:
+			default:
+				return fmt.Errorf("task %q is already settled (%s)", id, t.Status)
+			}
+			prev = *t
+			t.Status = TeamTaskInProgress
+			t.Owner = owner
+			t.UpdatedAt = nowRFC3339()
+			updated = *t
+			return nil
+		}
+		return fmt.Errorf("task %q not found", id)
+	})
+	return prev, updated, err
+}
+
+// RestoreTeamTask puts back the status and owner saved by StartTeamTask after a
+// delegated run ends without completing the task. It does nothing when the task
+// has left in_progress in the meantime (for example the lead settled it).
+func (s *Store) RestoreTeamTask(prev TeamTask) error {
+	if prev.ID == "" {
+		return nil
+	}
+	return s.withTeamTasks(true, func(tasks *[]TeamTask) error {
+		for i := range *tasks {
+			t := &(*tasks)[i]
+			if t.ID != prev.ID {
+				continue
+			}
+			if t.Status != TeamTaskInProgress {
+				return nil
+			}
+			t.Status = prev.Status
+			t.Owner = prev.Owner
+			t.UpdatedAt = nowRFC3339()
+			return nil
+		}
+		return nil
+	})
+}
+
 func (s *Store) CompleteTeamTask(id, owner, summary, worktreeID, worktreeDir string) (TeamTask, error) {
 	updated, _, _, err := s.CompleteTeamTaskReplace(id, owner, summary, worktreeID, worktreeDir)
 	return updated, err
@@ -263,6 +330,9 @@ func (s *Store) CompleteTeamTaskReplace(id, owner, summary, worktreeID, worktree
 			t := &(*tasks)[i]
 			if t.Status == TeamTaskAccepted || t.Status == TeamTaskDiscarded {
 				return fmt.Errorf("task %q is already settled (%s)", id, t.Status)
+			}
+			if t.Status != TeamTaskInProgress {
+				return fmt.Errorf("task %q must be claimed (in_progress) before complete (current status: %s)", id, t.Status)
 			}
 			if owner != "" {
 				t.Owner = strings.TrimSpace(owner)

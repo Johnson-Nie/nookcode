@@ -4,10 +4,46 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 
 	"nook/internal/session"
 	"nook/internal/tools"
 )
+
+// teamRuns tracks which team tasks have a live delegation in this process so
+// two delegations cannot run the same task at once.
+type teamRuns struct {
+	mu    sync.Mutex
+	tasks map[string]string // task ID -> invocation ID
+}
+
+func (r *teamRuns) reserveTask(taskID, invID string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if owner, ok := r.tasks[taskID]; ok {
+		return fmt.Errorf("team task %q already has a running delegation (%s)", taskID, owner)
+	}
+	if r.tasks == nil {
+		r.tasks = make(map[string]string)
+	}
+	r.tasks[taskID] = invID
+	return nil
+}
+
+func (r *teamRuns) releaseTask(taskID, invID string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.tasks[taskID] == invID {
+		delete(r.tasks, taskID)
+	}
+}
+
+func (r *teamRuns) taskActive(taskID string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, ok := r.tasks[taskID]
+	return ok
+}
 
 func (c *Config) cleanupWorktreeRef(wtID, wtDir string) bool {
 	if wtID != "" {
@@ -76,6 +112,9 @@ func (c *Config) teamTask(argsJSON string) (tools.ToolResult, error) {
 		}
 		payload = t
 	case "complete":
+		if c.teamRuns.taskActive(strings.TrimSpace(args.ID)) {
+			return tools.ToolResult{}, fmt.Errorf("team task %q has a running delegation; wait for it to finish", args.ID)
+		}
 		t, err := c.Session.CompleteTeamTask(args.ID, args.Owner, args.Summary, "", "")
 		if err != nil {
 			return tools.ToolResult{}, err

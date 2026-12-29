@@ -18,6 +18,9 @@ func TestCheckTeamHealthDetectsStallDeadlockAndWorktrees(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := c.Session.ClaimTeamTask(t1.ID, "coder-1"); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := c.Session.CompleteTeamTask(t1.ID, "coder-1", "done", "wt-1", "/tmp/gmh-worktree-1/wt"); err != nil {
 		t.Fatal(err)
 	}

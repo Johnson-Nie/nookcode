@@ -239,10 +239,7 @@ func (t *taskRun) recordToolOutcome(tc *llm.ToolCall, argsJSON, guardArgs, callK
 	t.c.persist(result)
 	if t.c.persistErr != nil {
 		if o.background != nil {
-			if o.background.wt != nil {
-				o.background.wt.keep = false
-				o.background.wt.cleanup()
-			}
+			o.background.abandon()
 			t.c.noteStorageErr(o.background.store.Close())
 		}
 		return toolAbortTurn, t.c.persistErr

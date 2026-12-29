@@ -190,17 +190,18 @@ func (c *Config) investigationSpec(store *session.Store, inv llm.ToolInvocation,
 // A prepared background investigation starts only after the parent has committed
 // the launch acknowledgement. Foreground callers still wait for the report.
 type delegation struct {
-	parent  *Config
-	store   *session.Store
-	spec    *investigationSpec
-	specErr error
-	model   *Config
-	posts   chan struct{}
-	inv     llm.ToolInvocation
-	ctx     context.Context
+	parent       *Config
+	store        *session.Store
+	spec         *investigationSpec
+	specErr      error
+	model        *Config
+	posts        chan struct{}
+	inv          llm.ToolInvocation
+	ctx          context.Context
 	wt           *worktreeHandle
 	keepWorktree bool
 	taskID       string
+	taskPrev     *session.TeamTask // task before StartTeamTask; restored if the run does not complete it
 	member       string
 	profile      string
 }
@@ -295,9 +296,40 @@ func (c *Config) delegate(ctx context.Context, inv llm.ToolInvocation, argsJSON 
 		if task.Status == session.TeamTaskAccepted || task.Status == session.TeamTaskDiscarded {
 			return res, nil, false, nil, fmt.Errorf("team task %q is already settled (%s)", taskID, task.Status)
 		}
+		if err := c.teamRuns.reserveTask(taskID, inv.ID); err != nil {
+			return res, nil, false, nil, err
+		}
+	}
+	var wt *worktreeHandle
+	var claimedPrev *session.TeamTask
+	cleanupOnEarlyExit := true
+	defer func() {
+		if !cleanupOnEarlyExit {
+			return
+		}
+		if wt != nil {
+			wt.keep = false
+			wt.cleanup()
+		}
+		if claimedPrev != nil {
+			_ = c.Session.RestoreTeamTask(*claimedPrev)
+		}
+		if taskID != "" {
+			c.teamRuns.releaseTask(taskID, inv.ID)
+		}
+	}()
+	if taskID != "" {
+		owner := member
+		if owner == "" {
+			owner = inv.ID
+		}
+		prev, _, err := c.Session.StartTeamTask(taskID, owner)
+		if err != nil {
+			return res, nil, false, nil, fmt.Errorf("start team task %q: %w", taskID, err)
+		}
+		claimedPrev = &prev
 	}
 	keepWT := args.KeepWorktree || taskID != ""
-	var wt *worktreeHandle
 	if args.Writable {
 		var err error
 		wt, err = createWorktree(ctx, c.Exec.Root, keepWT)
@@ -305,13 +337,6 @@ func (c *Config) delegate(ctx context.Context, inv llm.ToolInvocation, argsJSON 
 			return res, nil, false, nil, err
 		}
 	}
-	cleanupOnEarlyExit := true
-	defer func() {
-		if cleanupOnEarlyExit && wt != nil {
-			wt.keep = false
-			wt.cleanup()
-		}
-	}()
 	var history []llm.Message
 	if strings.TrimSpace(args.Resume) != "" {
 		prior, err := c.Session.LoadSubtaskHistory(args.Resume)
@@ -344,7 +369,7 @@ func (c *Config) delegate(ctx context.Context, inv llm.ToolInvocation, argsJSON 
 	if spec != nil {
 		model = applyInvestigation(spec, c, choice)
 	}
-	d := &delegation{parent: c, store: store, ctx: ctx, inv: inv, spec: spec, specErr: specErr, model: model, wt: wt, keepWorktree: args.KeepWorktree, taskID: taskID, member: member, profile: profile}
+	d := &delegation{parent: c, store: store, ctx: ctx, inv: inv, spec: spec, specErr: specErr, model: model, wt: wt, keepWorktree: args.KeepWorktree, taskID: taskID, taskPrev: claimedPrev, member: member, profile: profile}
 	if args.Background {
 		cleanupOnEarlyExit = false
 		report := session.SubtaskResult{Status: "running", InvocationID: inv.ID, Transcript: store.Path}
@@ -437,6 +462,7 @@ func (d *delegation) run() subtaskCompletion {
 		wtID, wtDir = d.wt.id, d.wt.dir
 	}
 	baseTruncated := report.Truncated
+	taskDone := false
 	if d.taskID != "" {
 		if report.Status == "completed" && d.parent != nil && d.parent.Session != nil {
 			owner := d.member
@@ -464,6 +490,7 @@ func (d *delegation) run() subtaskCompletion {
 					wtID, wtDir = "", ""
 				}
 			} else {
+				taskDone = true
 				if d.wt != nil && d.wt.keep {
 					d.parent.worktrees.register(d.wt)
 				}
@@ -485,6 +512,7 @@ func (d *delegation) run() subtaskCompletion {
 			wtID, wtDir = "", ""
 		}
 	}
+	d.releaseTeamTask(taskDone)
 	if d.taskID == "" || report.Status != "completed" || d.parent == nil || d.parent.Session == nil {
 		if d.wt != nil {
 			wtSummary := d.wt.summary(context.Background())
@@ -519,4 +547,27 @@ func (d *delegation) run() subtaskCompletion {
 		stopParent = errors.Join(stopParent, fmt.Errorf("close subtask transcript: %w", err))
 	}
 	return subtaskCompletion{callID: inv.ToolCallID, report: report, finalized: finalErr == nil, usage: host.spent, err: stopParent}
+}
+
+// releaseTeamTask ends this delegation's hold on its team task. A run that did
+// not complete the task puts back the status and owner it had before the claim.
+func (d *delegation) releaseTeamTask(completed bool) {
+	if d.taskID == "" || d.parent == nil {
+		return
+	}
+	if !completed && d.taskPrev != nil && d.parent.Session != nil {
+		_ = d.parent.Session.RestoreTeamTask(*d.taskPrev)
+	}
+	d.taskPrev = nil
+	d.parent.teamRuns.releaseTask(d.taskID, d.inv.ID)
+}
+
+// abandon releases everything a prepared background delegation holds when the
+// parent cannot commit its launch acknowledgement.
+func (d *delegation) abandon() {
+	if d.wt != nil {
+		d.wt.keep = false
+		d.wt.cleanup()
+	}
+	d.releaseTeamTask(false)
 }

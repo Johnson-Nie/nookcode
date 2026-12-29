@@ -39,6 +39,12 @@ func TestTeamTaskAcceptCleansUpDelegateWorktree(t *testing.T) {
 			})
 			return 200, toolCallSSE("del-1", tools.DelegateTool, string(args))
 		case 1:
+			if got, ok, err := c.Session.GetTeamTask(created.ID); err != nil || !ok || got.Status != session.TeamTaskInProgress {
+				t.Errorf("task should be in_progress while delegated, got %+v ok=%v err=%v", got, ok, err)
+			}
+			if !c.teamRuns.taskActive(created.ID) {
+				t.Errorf("task should be reserved while delegated")
+			}
 			return 200, toolCallSSE("child-edit", "edit", `{"path":"hello.txt","oldText":"hello world","newText":"hello team"}`)
 		case 2:
 			return 200, textSSE("Updated hello.txt inside worktree.")
@@ -190,15 +196,23 @@ func TestDelegateFailedDoesNotCompleteTaskAndCleansWorktree(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
+	if err := c.teamRuns.reserveTask(created.ID, "inv-cancel"); err != nil {
+		t.Fatal(err)
+	}
+	prev, _, err := c.Session.StartTeamTask(created.ID, "coder-1")
+	if err != nil {
+		t.Fatal(err)
+	}
 	d := &delegation{
-		parent:  c,
-		store:   store,
-		ctx:     ctx,
-		inv:     llm.ToolInvocation{ID: "inv-cancel", ToolCallID: "c1", ToolName: tools.DelegateTool},
-		wt:      wt,
-		taskID:  created.ID,
-		member:  "coder-1",
-		profile: delegateProfileCoder,
+		parent:   c,
+		store:    store,
+		ctx:      ctx,
+		inv:      llm.ToolInvocation{ID: "inv-cancel", ToolCallID: "c1", ToolName: tools.DelegateTool},
+		wt:       wt,
+		taskID:   created.ID,
+		taskPrev: &prev,
+		member:   "coder-1",
+		profile:  delegateProfileCoder,
 	}
 	d.start(false)
 	done := d.run()
@@ -208,8 +222,11 @@ func TestDelegateFailedDoesNotCompleteTaskAndCleansWorktree(t *testing.T) {
 		t.Fatalf("expected cancelled status, got %+v", done.report)
 	}
 	task, ok, err := c.Session.GetTeamTask(created.ID)
-	if err != nil || !ok || task.Status == session.TeamTaskCompleted {
-		t.Fatalf("cancelled delegate must not complete task: task=%+v ok=%v err=%v", task, ok, err)
+	if err != nil || !ok || task.Status != session.TeamTaskPending || task.Owner != "" {
+		t.Fatalf("cancelled delegate must restore the pending task: task=%+v ok=%v err=%v", task, ok, err)
+	}
+	if c.teamRuns.taskActive(created.ID) {
+		t.Fatal("cancelled delegate must release its task reservation")
 	}
 	m, ok, err := c.Session.GetTeamMember("coder-1")
 	if err != nil || !ok || m.State != session.TeamMemberStopped || m.WorktreeID != "" {
@@ -241,6 +258,9 @@ func TestDelegateReplacingTaskWorktreeCleansPreviousWorktree(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.worktrees.register(wt1)
+	if _, err := c.Session.ClaimTeamTask(created.ID, "coder-1"); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := c.Session.CompleteTeamTask(created.ID, "coder-1", "attempt 1", wt1.id, wt1.dir); err != nil {
 		t.Fatal(err)
 	}
@@ -440,5 +460,54 @@ func TestDelegateCompletedTaskSettledMidRunCleansWorktree(t *testing.T) {
 	}
 	if !strings.Contains(report.Result, "Worktree: cleaned up after run") {
 		t.Fatalf("expected cleaned worktree summary, got %q", report.Result)
+	}
+}
+
+func TestDelegateTaskIDRequiresUnblockedUnreservedTask(t *testing.T) {
+	repo := initTestGitRepo(t)
+	c := &Config{
+		Exec:  &tools.Executor{Root: repo},
+		Tools: append(ToolDefs(), tools.TeamToolDefs()...),
+		Mode:  approvalmode.Auto,
+	}
+	openSubtaskTestSession(t, c)
+
+	root, err := c.Session.CreateTeamTask("root", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, err := c.Session.CreateTeamTask("leaf", []string{root.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv := llm.ToolInvocation{ID: "inv-blocked", ToolCallID: "c1", ToolName: tools.DelegateTool}
+	_, _, _, _, err = c.delegate(context.Background(), inv, `{"task":"work","context":"","writable":true,"task_id":"`+leaf.ID+`"}`, approvalIntent{}, nil)
+	if err == nil || !strings.Contains(err.Error(), "blocked") {
+		t.Fatalf("expected blocked dependency error, got %v", err)
+	}
+	if c.teamRuns.taskActive(leaf.ID) {
+		t.Fatal("failed delegate must release its task reservation")
+	}
+	if got, _, _ := c.Session.GetTeamTask(leaf.ID); got.Status != session.TeamTaskPending {
+		t.Fatalf("blocked task must stay pending, got %+v", got)
+	}
+
+	if err := c.teamRuns.reserveTask(root.ID, "inv-other"); err != nil {
+		t.Fatal(err)
+	}
+	inv.ID = "inv-dup"
+	_, _, _, _, err = c.delegate(context.Background(), inv, `{"task":"work","context":"","writable":true,"task_id":"`+root.ID+`"}`, approvalIntent{}, nil)
+	if err == nil || !strings.Contains(err.Error(), "running delegation") {
+		t.Fatalf("expected duplicate delegation error, got %v", err)
+	}
+	if _, err := c.teamTask(`{"action":"complete","id":"` + root.ID + `"}`); err == nil {
+		t.Fatal("complete must be rejected while a delegation holds the task")
+	}
+	c.teamRuns.releaseTask(root.ID, "inv-other")
+	if _, err := c.teamTask(`{"action":"complete","id":"` + root.ID + `"}`); err == nil {
+		t.Fatal("complete must require a claimed task")
+	}
+	if got := c.worktrees.list(); len(got) != 0 {
+		t.Fatalf("expected empty worktree registry, got %v", got)
 	}
 }

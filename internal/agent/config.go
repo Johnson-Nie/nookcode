@@ -47,6 +47,7 @@ type Config struct {
 	selectedModel  bool // this child applied investigationModel
 	activeSubtasks activeSubtasks
 	worktrees      worktreeRegistry
+	teamRuns       teamRuns
 	background     *backgroundSubtasks
 	providerRelays providerRelaySlots
 	eventMu        sync.Mutex
