@@ -76,10 +76,13 @@ Paths are jailed to the workspace root, bash has a timeout and output cap, and `
 ## Development
 
 ```bash
+git config core.hooksPath .githooks  # enable pre-commit hook
 go build ./...
 go vet ./...
 go test ./...
 ```
+
+See [AGENTS.md](AGENTS.md) for repo invariants, checklists, and pre-commit hook details (staged `.go` files are checked for `gofmt`, and non-test files are capped at 700 lines with a warning at 600; existing files over 700 lines are ratcheted so they cannot grow).
 
 ### Release
 

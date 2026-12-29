@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+MAX_GO_LINES="${MAX_GO_LINES:-700}"
+WARN_GO_LINES="${WARN_GO_LINES:-600}"
+
+mode="staged"
+base_ref="HEAD"
+target_ref=""
+
+if [[ $# -gt 0 ]]; then
+  if [[ "$1" == "--range" && $# -eq 3 ]]; then
+    mode="range"
+    base_ref="$(git merge-base "$2" "$3")"
+    target_ref="$3"
+  else
+    echo "Usage: $0 [--range <base> <head>]" >&2
+    exit 2
+  fi
+fi
+
+show_target() {
+  if [[ "$mode" == "staged" ]]; then
+    git show ":$1"
+  else
+    git show "$target_ref:$1"
+  fi
+}
+
+target_go=()
+if [[ "$mode" == "staged" ]]; then
+  while IFS= read -r -d '' file; do
+    target_go+=("$file")
+  done < <(git diff --cached --name-only -z --diff-filter=ACM -- '*.go')
+else
+  while IFS= read -r -d '' file; do
+    target_go+=("$file")
+  done < <(git diff --name-only -z --diff-filter=ACM "$base_ref" "$target_ref" -- '*.go')
+fi
+
+if [[ ${#target_go[@]} -eq 0 ]]; then
+  exit 0
+fi
+
+unformatted=()
+oversized=()
+warnings=()
+
+for file in "${target_go[@]}"; do
+  # Check gofmt against the exact target snapshot (staged index or head commit).
+  if [[ -n "$(show_target "$file" | gofmt -l)" ]]; then
+    unformatted+=("$file")
+  fi
+
+  # Skip line-count enforcement for tests; table/property tests grow naturally.
+  if [[ "$file" == *_test.go ]]; then
+    continue
+  fi
+
+  lines="$(show_target "$file" | awk 'END { print NR + 0 }')"
+
+  if (( lines > MAX_GO_LINES )); then
+    if git cat-file -e "$base_ref:$file" 2>/dev/null; then
+      base_lines="$(git show "$base_ref:$file" | awk 'END { print NR + 0 }')"
+      if (( base_lines > MAX_GO_LINES )); then
+        if (( lines <= base_lines )); then
+          warnings+=("$file: $lines lines (legacy >$MAX_GO_LINES, unchanged or shrunk from $base_lines)")
+        else
+          oversized+=("$file: $lines lines (was $base_lines in $base_ref; max $MAX_GO_LINES — do not grow oversized files)")
+        fi
+        continue
+      fi
+    fi
+    oversized+=("$file: $lines lines (max $MAX_GO_LINES — split into cohesive files)")
+  elif (( lines > WARN_GO_LINES )); then
+    warnings+=("$file: $lines lines (warning threshold $WARN_GO_LINES)")
+  fi
+done
+
+if [[ ${#warnings[@]} -gt 0 ]]; then
+  echo "go-check warnings:" >&2
+  for msg in "${warnings[@]}"; do
+    echo "  - $msg" >&2
+  done
+fi
+
+failed=0
+
+if [[ ${#unformatted[@]} -gt 0 ]]; then
+  echo "go-check failed: unformatted Go files (run gofmt -w and re-stage):" >&2
+  for file in "${unformatted[@]}"; do
+    echo "  - $file" >&2
+  done
+  failed=1
+fi
+
+if [[ ${#oversized[@]} -gt 0 ]]; then
+  echo "go-check failed: Go file line limit exceeded:" >&2
+  for msg in "${oversized[@]}"; do
+    echo "  - $msg" >&2
+  done
+  failed=1
+fi
+
+if (( failed != 0 )); then
+  exit 1
+fi
