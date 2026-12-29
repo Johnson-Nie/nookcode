@@ -296,7 +296,17 @@ func (c *Config) delegate(ctx context.Context, inv llm.ToolInvocation, argsJSON 
 		if task.Status == session.TeamTaskAccepted || task.Status == session.TeamTaskDiscarded {
 			return res, nil, false, nil, fmt.Errorf("team task %q is already settled (%s)", taskID, task.Status)
 		}
+	}
+	if member != "" {
+		if err := c.teamRuns.reserveMember(member, inv.ID); err != nil {
+			return res, nil, false, nil, err
+		}
+	}
+	if taskID != "" {
 		if err := c.teamRuns.reserveTask(taskID, inv.ID); err != nil {
+			if member != "" {
+				c.teamRuns.releaseMember(member, inv.ID)
+			}
 			return res, nil, false, nil, err
 		}
 	}
@@ -316,6 +326,9 @@ func (c *Config) delegate(ctx context.Context, inv llm.ToolInvocation, argsJSON 
 		}
 		if taskID != "" {
 			c.teamRuns.releaseTask(taskID, inv.ID)
+		}
+		if member != "" {
+			c.teamRuns.releaseMember(member, inv.ID)
 		}
 	}()
 	if taskID != "" {
@@ -526,7 +539,7 @@ func (d *delegation) run() subtaskCompletion {
 		if report.Status == "cancelled" || report.Status == "failed" {
 			state = session.TeamMemberStopped
 		}
-		_ = d.parent.Session.UpsertTeamMember(session.TeamMember{
+		_ = d.parent.Session.UpdateTeamMemberIf(inv.ID, session.TeamMember{
 			Name:         d.member,
 			Profile:      d.profile,
 			InvocationID: inv.ID,
@@ -535,6 +548,7 @@ func (d *delegation) run() subtaskCompletion {
 			State:        state,
 		})
 	}
+	d.releaseMember()
 	var stopParent error
 	if result.StorageError != "" {
 		stopParent = errors.New(result.StorageError)
@@ -570,4 +584,11 @@ func (d *delegation) abandon() {
 		d.wt.cleanup()
 	}
 	d.releaseTeamTask(false)
+	d.releaseMember()
+}
+
+func (d *delegation) releaseMember() {
+	if d.member != "" && d.parent != nil {
+		d.parent.teamRuns.releaseMember(d.member, d.inv.ID)
+	}
 }

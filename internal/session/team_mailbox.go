@@ -167,6 +167,34 @@ func (s *Store) UpsertTeamMember(m TeamMember) error {
 	})
 }
 
+// UpdateTeamMemberIf replaces the named member only while its record still
+// belongs to invocationID, so a finished run cannot overwrite a newer run that
+// reused the name. A missing record is created.
+func (s *Store) UpdateTeamMemberIf(invocationID string, m TeamMember) error {
+	m.Name = strings.TrimSpace(m.Name)
+	if err := ValidateTeamMemberName(m.Name); err != nil {
+		return err
+	}
+	if m.State == "" {
+		m.State = TeamMemberRunning
+	}
+	m.UpdatedAt = nowRFC3339()
+	return s.withTeamMembers(true, func(members *[]TeamMember) error {
+		for i := range *members {
+			if (*members)[i].Name != m.Name {
+				continue
+			}
+			if (*members)[i].InvocationID != invocationID {
+				return nil
+			}
+			(*members)[i] = m
+			return nil
+		}
+		*members = append(*members, m)
+		return nil
+	})
+}
+
 func (s *Store) ListTeamMembers() ([]TeamMember, error) {
 	var out []TeamMember
 	err := s.withTeamMembers(false, func(members *[]TeamMember) error {

@@ -13,8 +13,30 @@ import (
 // teamRuns tracks which team tasks have a live delegation in this process so
 // two delegations cannot run the same task at once.
 type teamRuns struct {
-	mu    sync.Mutex
-	tasks map[string]string // task ID -> invocation ID
+	mu      sync.Mutex
+	tasks   map[string]string // task ID -> invocation ID
+	members map[string]string // member name -> invocation ID
+}
+
+func (r *teamRuns) reserveMember(name, invID string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if owner, ok := r.members[name]; ok {
+		return fmt.Errorf("team member %q is already running (%s); pick another name or wait for it to finish", name, owner)
+	}
+	if r.members == nil {
+		r.members = make(map[string]string)
+	}
+	r.members[name] = invID
+	return nil
+}
+
+func (r *teamRuns) releaseMember(name, invID string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.members[name] == invID {
+		delete(r.members, name)
+	}
 }
 
 func (r *teamRuns) reserveTask(taskID, invID string) error {

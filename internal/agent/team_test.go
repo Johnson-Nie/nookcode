@@ -511,3 +511,24 @@ func TestDelegateTaskIDRequiresUnblockedUnreservedTask(t *testing.T) {
 		t.Fatalf("expected empty worktree registry, got %v", got)
 	}
 }
+
+func TestDelegateRejectsRunningMemberName(t *testing.T) {
+	c := &Config{
+		Exec:  &tools.Executor{Root: t.TempDir()},
+		Tools: append(ToolDefs(), tools.TeamToolDefs()...),
+		Mode:  approvalmode.Auto,
+	}
+	openSubtaskTestSession(t, c)
+	if err := c.teamRuns.reserveMember("alice", "inv-a"); err != nil {
+		t.Fatal(err)
+	}
+	inv := llm.ToolInvocation{ID: "inv-b", ToolCallID: "c1", ToolName: tools.DelegateTool}
+	_, _, _, _, err := c.delegate(context.Background(), inv, `{"task":"work","context":"","member":"alice"}`, approvalIntent{}, nil)
+	if err == nil || !strings.Contains(err.Error(), "already running") {
+		t.Fatalf("expected running member error, got %v", err)
+	}
+	c.teamRuns.releaseMember("alice", "inv-b") // must not release another run's name
+	if err := c.teamRuns.reserveMember("alice", "inv-c"); err == nil {
+		t.Fatal("reservation held by inv-a must survive a release by another invocation")
+	}
+}

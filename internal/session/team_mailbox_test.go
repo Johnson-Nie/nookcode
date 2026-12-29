@@ -118,3 +118,28 @@ func TestReadTeamMailboxTailSkipsOversizedLine(t *testing.T) {
 		t.Fatalf("expected only trailing message after oversized line, got %+v", tail)
 	}
 }
+
+func TestUpdateTeamMemberIfIgnoresStaleInvocation(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	s, err := New("team-cas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.UpsertTeamMember(TeamMember{Name: "alice", InvocationID: "inv-2", State: TeamMemberRunning}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateTeamMemberIf("inv-1", TeamMember{Name: "alice", InvocationID: "inv-1", State: TeamMemberDone}); err != nil {
+		t.Fatal(err)
+	}
+	m, _, _ := s.GetTeamMember("alice")
+	if m.InvocationID != "inv-2" || m.State != TeamMemberRunning {
+		t.Fatalf("stale update overwrote newer run: %+v", m)
+	}
+	if err := s.UpdateTeamMemberIf("inv-2", TeamMember{Name: "alice", InvocationID: "inv-2", State: TeamMemberDone}); err != nil {
+		t.Fatal(err)
+	}
+	if m, _, _ := s.GetTeamMember("alice"); m.State != TeamMemberDone {
+		t.Fatalf("matching update not applied: %+v", m)
+	}
+}
