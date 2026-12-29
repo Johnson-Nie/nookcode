@@ -215,8 +215,11 @@ func TestTeamDelegateMemberAndMailbox(t *testing.T) {
 	if err != nil || !ok || m.State != session.TeamMemberDone {
 		t.Fatalf("expected backend member done, got m=%+v ok=%v err=%v", m, ok, err)
 	}
-	if _, err := c.teamSend(`{"to":"backend","body":"confirm status code","from":"lead"}`); err != nil {
+	if _, err := c.teamSend(`{"to":"backend","body":"confirm status code","from":"backend"}`); err != nil {
 		t.Fatalf("teamSend failed: %v", err)
+	}
+	if _, err := c.teamSend(`{"to":"lead","body":"note to self"}`); err == nil {
+		t.Fatal("lead must not message itself")
 	}
 	mbRes, err := c.teamMailbox(`{"name":"backend"}`)
 	if err != nil {
@@ -229,7 +232,7 @@ func TestTeamDelegateMemberAndMailbox(t *testing.T) {
 	if err := json.Unmarshal([]byte(mbRes.Text), &mb); err != nil {
 		t.Fatalf("unmarshal mailbox: %v", err)
 	}
-	if mb.Name != "backend" || len(mb.Messages) != 1 || mb.Messages[0].Body != "confirm status code" {
+	if mb.Name != "backend" || len(mb.Messages) != 1 || mb.Messages[0].Body != "confirm status code" || mb.Messages[0].From != "lead" {
 		t.Fatalf("unexpected mailbox: %+v", mb)
 	}
 }

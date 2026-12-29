@@ -21,8 +21,8 @@ func TeamToolDefs() []llm.ToolDef {
 		),
 		llm.Tool(
 			TeamSendTool,
-			"Send a direct mailbox message to a named teammate or 'lead'. If the recipient is currently running, the message is also steered into their active loop without polling.",
-			`{"type":"object","additionalProperties":false,"properties":{"to":{"type":"string","minLength":1,"maxLength":32},"body":{"type":"string","minLength":1,"maxLength":8192},"from":{"type":"string","minLength":1,"maxLength":32}},"required":["to","body"]}`,
+			"Send a direct mailbox message from the lead to a named teammate. If the teammate is currently running, the message is also steered into their active loop without polling.",
+			`{"type":"object","additionalProperties":false,"properties":{"to":{"type":"string","minLength":1,"maxLength":32},"body":{"type":"string","minLength":1,"maxLength":8192}},"required":["to","body"]}`,
 		),
 		llm.Tool(
 			TeamMailboxTool,

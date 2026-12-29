@@ -205,30 +205,42 @@ func (c *Config) teamSend(argsJSON string) (tools.ToolResult, error) {
 	var args struct {
 		To   string `json:"to"`
 		Body string `json:"body"`
-		From string `json:"from"`
 	}
 	if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
 		return tools.ToolResult{}, err
 	}
-	msg, err := c.Session.SendTeamMessage(args.From, args.To, args.Body)
+	payload, err := c.sendTeamMessage(teamLead, args.To, args.Body)
 	if err != nil {
 		return tools.ToolResult{}, err
-	}
-	steered := false
-	if msg.To != "lead" {
-		if m, ok, err := c.Session.GetTeamMember(msg.To); err == nil && ok && m.InvocationID != "" {
-			steered = c.SteerSubtask(m.InvocationID, fmt.Sprintf("[mailbox from %s]: %s", msg.From, msg.Body))
-		}
-	}
-	payload := map[string]any{
-		"message": msg,
-		"steered": steered,
 	}
 	data, err := json.MarshalIndent(payload, "", "  ")
 	if err != nil {
 		return tools.ToolResult{}, err
 	}
 	return tools.ToolResult{Text: string(data)}, nil
+}
+
+const teamLead = "lead"
+
+// sendTeamMessage stores a mailbox message and steers it into the recipient's
+// live run when there is one. The sender is set by the caller from who is
+// actually calling, never from model-supplied arguments.
+func (c *Config) sendTeamMessage(from, to, body string) (map[string]any, error) {
+	to = strings.TrimSpace(to)
+	if to == from {
+		return nil, fmt.Errorf("team_send cannot send a message to yourself (%s)", from)
+	}
+	msg, err := c.Session.SendTeamMessage(from, to, body)
+	if err != nil {
+		return nil, err
+	}
+	steered := false
+	if msg.To != teamLead {
+		if m, ok, err := c.Session.GetTeamMember(msg.To); err == nil && ok && m.InvocationID != "" {
+			steered = c.SteerSubtask(m.InvocationID, fmt.Sprintf("[mailbox from %s]: %s", msg.From, msg.Body))
+		}
+	}
+	return map[string]any{"message": msg, "steered": steered}, nil
 }
 
 func (c *Config) teamMailbox(argsJSON string) (tools.ToolResult, error) {
