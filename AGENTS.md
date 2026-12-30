@@ -85,6 +85,7 @@ go test -race ./... -timeout=10m             # matches Linux CI
 go test ./internal/plugins ./internal/config ./internal/rpc ./internal/app
 go run ./cmd/nook-eval > /tmp/nook-scenario-baseline.json
 go run ./cmd/nook-package -targets "$(go env GOOS)/$(go env GOARCH)" -version dev -out dist
+./scripts/release.sh <version|patch|minor|major> [--push] [--dry-run] [--skip-checks] # verify, tag, and push release tag (does not push main)
 ```
 
 ## Testing & git hook
