@@ -206,6 +206,7 @@ echoed in the response):
   and `continuation_request` events carry the delegation's `subtask_id` and
   the child's own `step_id`. On an approval request, `invocation_id`
   identifies the child tool call that needs approval.
+- `steer_subtask` takes `invocation_id` and `message` and queues a follow-up from the user for a running child. `{"steered":true}` means the child receives it at a step or tool boundary, including just before it would finish; if the child ends first (cancel, error or step cap), its receipt lists the message as not delivered. `false` means the child is unknown or finishing, or 16 messages or 256 KiB are still waiting.
 - `cancel_subtask` takes the `invocation_id` from a `subtask_started` event. The event's `output_file` points to the child transcript. A `{"cancelled":true}` response means cancellation was requested for that child. A stale ID returns `false`. In foreground mode, the parent continues after its `delegate` tool result, whose JSON includes `invocation_id`, `status`, `transcript` and any result text. Live history shows `pending` until a result is committed. On reopen, a finalized child restores its `completed`, `cancelled` or `failed` receipt. An unfinished child restores `interrupted` and its transcript reference.
   A failed child can report `child_token_limit`, `child_tool_limit`, `child_cost_limit`, `child_deadline`, `child_pricing_unavailable`, `child_usage_unavailable` or `child_transport_limit` in `reason`. The parent can continue after each of these outcomes within its remaining turn and session limits.
   A child that needs manual approval in print mode or under deny-without-prompt returns `cancelled` with reason `approval_unavailable`. If the RPC connection drops while the child needs a dialog, the reason is `approval_detached`. The protected call is skipped. A live parent can continue with tools its own policy permits. An explicit abort, shutdown or the configured detach cancellation still stops the whole turn.
@@ -508,15 +509,21 @@ arrived, a later error ends the turn instead. A turn that still fails reports
   text and the grace call (if any) failed too. The GUI waits for this event, never for the
   `prompt` response. `tool_mode` is the loop's tool mode at the end
   of the turn, so the GUI knows which tools the next turn offers.
-- `compacted` `{"messages":N,"summary_tokens":N,"compact_mode":"...","before_tokens":N,"after_tokens":N,"pruned_outputs":N,"steps_summarized":N,"duration_ms":N}` — a context checkpoint
+- `compacted` `{"messages":N,"summary_tokens":N,"compact_mode":"...","reason":"auto|manual","before_tokens":N,"after_tokens":N,"pruned_outputs":N,"steps_summarized":N,"duration_ms":N,"summary_text":"...","summary_truncated":true,"before_breakdown":{...},"after_breakdown":{...},"retained_messages":N,"archive":"..."}` — a context checkpoint
   succeeded (manual `/compact` or automatic inside the tool loop): the
   history was replaced by a summary or a pruned context. `messages` is the new
   message count; `summary_tokens` is the compact call's completion-token count,
   or zero when no model was called. `compact_mode` is `prune`, `mechanical`
-  (step ledger), `summary_fork`, `summary_flat` or `summary`. The
-  CLI and TUI print `[compact]`; the
-  GUI should re-fetch `history` after this event, since the
-  transcript it holds is now stale.
+  (step ledger), `summary_fork`, `summary_flat` or `summary`. `reason` is
+  `auto` or `manual`. `summary_text` is a bounded UTF-8-safe preview (capped
+  at 16 KiB) of the rendered summary/ledger message, with `summary_truncated`
+  set when clipped. `before_breakdown` and `after_breakdown` estimate token
+  counts by category (`system`, `tools`, `checkpoint`, `summary`, `retained`,
+  `other`) using the same estimator as `after_tokens`. `retained_messages`
+  counts verbatim tool-batch messages kept across compaction, and `archive`
+  names the pre-compaction transcript file when written. The CLI and TUI print
+  `[compact]`; the GUI should still re-fetch `history` when it needs the full
+  untruncated session transcript.
 - `error` `{"error":"..."}` — protocol-level errors only (a malformed
   line, an unknown request type). Turn errors go through
   `agent_settled`.

@@ -123,12 +123,16 @@ func (c *Config) compactInLoop(ctx context.Context, msgs []llm.Message, prepare 
 	started := time.Now()
 	defs := prepare.tools(c)
 	beforeMsgs := countNonSystemMessages(msgs)
-	beforeTokens := c.contextTokens(c.promptView(c.requestMessagesForEstimate(msgs)), defs)
+	beforeView := c.promptView(c.requestMessagesForEstimate(msgs))
+	beforeTokens := c.contextTokens(beforeView, defs)
+	beforeParts := estimateCompactBreakdown(beforeView, defs)
 	if pruned, prunedCount, ok := c.pruneCheckpointWithStats(msgs, defs); ok {
 		stats := CompactStats{
 			Mode:           "prune",
+			Reason:         "auto",
 			BeforeMessages: beforeMsgs,
 			BeforeTokens:   beforeTokens,
+			BeforeParts:    beforeParts,
 			PrunedOutputs:  prunedCount,
 		}
 		if prepare == nil {
@@ -146,6 +150,7 @@ func (c *Config) compactInLoop(ctx context.Context, msgs []llm.Message, prepare 
 	if err != nil {
 		return nil, llm.Usage{}, err
 	}
+	plan.reason = "auto"
 	mechanical, ok, err := c.compactMechanically(ctx, plan, prepare)
 	if err != nil {
 		return nil, llm.Usage{}, err
@@ -499,6 +504,7 @@ func (c *Config) compactMessagesPrepared(ctx context.Context, msgs []llm.Message
 	if err != nil {
 		return nil, llm.Usage{}, err
 	}
+	plan.reason = "manual"
 	return c.compactWithModel(ctx, plan, prepare)
 }
 
@@ -574,8 +580,12 @@ func (c *Config) commitCheckpointWithStats(msgs []llm.Message, usage llm.Usage, 
 		c.compactThrash.noteCompacted()
 	}
 	out := append(system, replacement...)
+	afterView := c.promptView(c.requestMessagesForEstimate(out))
 	stats.AfterMessages = len(replacement)
-	stats.AfterTokens = estimatePromptTokens(c.promptView(c.requestMessagesForEstimate(out)), defs)
+	stats.AfterTokens = estimatePromptTokens(afterView, defs)
+	stats.AfterParts = estimateCompactBreakdown(afterView, defs)
+	stats.SummaryText, stats.SummaryTrunc, stats.RetainedCount = extractCompactSummaryPreview(replacement)
+	stats.Archive = archive
 	stats.SummaryTokens = usage.CompletionTokens
 	stats.DurationMS = time.Since(started).Milliseconds()
 	c.LastCompactStats = &stats

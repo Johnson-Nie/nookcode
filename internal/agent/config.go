@@ -29,10 +29,22 @@ const (
 	DefaultMaxFailedFixAttempts = 3
 )
 
+// CompactBreakdown holds estimated token counts by category for a compaction
+// snapshot, using the same byte/image estimator as estimatePromptTokens.
+type CompactBreakdown struct {
+	System     int `json:"system,omitempty"`
+	Tools      int `json:"tools,omitempty"`
+	Checkpoint int `json:"checkpoint,omitempty"`
+	Summary    int `json:"summary,omitempty"`
+	Retained   int `json:"retained,omitempty"`
+	Other      int `json:"other,omitempty"`
+}
+
 // CompactStats summarizes the most recent compaction so CLI/RPC callers can
 // distinguish LLM-free pruning from fork/flat summarization and report savings.
 type CompactStats struct {
 	Mode           string
+	Reason         string // "auto" or "manual"
 	BeforeMessages int
 	Steps          int // ledger-able steps replaced
 	AfterMessages  int
@@ -41,6 +53,12 @@ type CompactStats struct {
 	PrunedOutputs  int
 	SummaryTokens  int
 	DurationMS     int64
+	SummaryText    string            // bounded rendered summary/ledger message (UTF-8 safe)
+	SummaryTrunc   bool              // true when SummaryText was truncated
+	BeforeParts    *CompactBreakdown // pre-compaction estimated token breakdown
+	AfterParts     *CompactBreakdown // post-compaction estimated token breakdown
+	RetainedCount  int               // number of retained verbatim messages
+	Archive        string            // pre-compaction archive path, if written
 }
 
 type Config struct {
