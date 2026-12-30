@@ -32,7 +32,8 @@ type Request struct {
 	// list_skills, history, subtasks, cancel_subtask, steer_subtask, command.
 	Type string `json:"type"`
 	// Message is the task for prompt, and the raw args string for
-	// command (the text after "/name", unparsed).
+	// command (the text after "/name", unparsed). For compact it is an
+	// optional follow-up, which makes the request run as a turn.
 	Message string `json:"message,omitempty"`
 	// TurnID selects a pending prompt for steer_prompt. For a new
 	// prompt, the server assigns its own ID at acceptance.
@@ -217,6 +218,7 @@ type Event struct {
 	BeforeTokens  int    `json:"before_tokens,omitempty"`
 	AfterTokens   int    `json:"after_tokens,omitempty"`
 	PrunedOutputs int    `json:"pruned_outputs,omitempty"`
+	Steps         int    `json:"steps_summarized,omitempty"`
 	DurationMS    int64  `json:"duration_ms,omitempty"`
 	// get_state answers (also carried in the response data, not events).
 	Streaming   bool `json:"streaming,omitempty"`
@@ -346,9 +348,10 @@ type stateResponse struct {
 }
 
 type usageResponse struct {
-	Session    *UsageJSON `json:"session"`
-	CurrentRun *UsageJSON `json:"current_run"`
-	Turns      int        `json:"turns"`
+	AutoCompactTokens int        `json:"auto_compact_tokens,omitempty"`
+	Session           *UsageJSON `json:"session"`
+	CurrentRun        *UsageJSON `json:"current_run"`
+	Turns             int        `json:"turns"`
 }
 
 type jobRow struct {

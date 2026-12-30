@@ -63,6 +63,7 @@ type serverState struct {
 	sessionID                string
 	model, api, mode, root   string
 	contextWindow, maxTokens int
+	autoCompactTokens        int
 	maxSteps                 int
 	toolMode                 string
 	teamMode                 bool
@@ -182,6 +183,7 @@ func (s *Server) run() error {
 			ev.BeforeTokens = st.BeforeTokens
 			ev.AfterTokens = st.AfterTokens
 			ev.PrunedOutputs = st.PrunedOutputs
+			ev.Steps = st.Steps
 			ev.DurationMS = st.DurationMS
 		}
 		s.writeEvent(ev)
@@ -290,7 +292,15 @@ func (s *Server) handleLine(line string) {
 		s.handleSteerPrompt(req)
 	case "set_approval_mode":
 		s.handleSetApprovalMode(req)
-	case "clear", "compact", "new_session", "skill", "quit", "attach_image", "list_pending_images", "attach_file", "list_pending_files", "set_model", "rename_session", "resume_session", "delete_session", "restore_trash", "purge_trash", "purge_expired_trash", "set_tool_mode", "set_team_mode", "undo", "rollback", "prune_artifacts", "stop_job", "export", "command", "reload_plugins":
+	case "compact":
+		// With a follow-up message, compaction is the start of a turn.
+		if msg := strings.TrimSpace(req.Message); msg != "" {
+			req.Message = "/compact " + msg
+			s.enqueueTurn(req)
+			return
+		}
+		s.enqueue(req, workControl)
+	case "clear", "new_session", "skill", "quit", "attach_image", "list_pending_images", "attach_file", "list_pending_files", "set_model", "rename_session", "resume_session", "delete_session", "restore_trash", "purge_trash", "purge_expired_trash", "set_tool_mode", "set_team_mode", "undo", "rollback", "prune_artifacts", "stop_job", "export", "command", "reload_plugins":
 		s.enqueue(req, workControl)
 	default:
 		s.respond(req, nil, fmt.Errorf("unknown request type %q", req.Type))
@@ -393,6 +403,7 @@ func (s *Server) refreshState() {
 	s.state.workspaceTrusted = s.app.WorkspaceTrusted
 	s.state.contextWindow, s.state.maxTokens = s.app.ContextLimit, s.app.Cfg.Client.MaxTokens
 	s.state.maxSteps = stepsLimit
+	s.state.autoCompactTokens = s.app.Cfg.AutoCompactTokens()
 	s.mu.Unlock()
 
 	s.turnMu.Lock()

@@ -12,6 +12,7 @@ import (
 	"nook/internal/checkpoint"
 	"nook/internal/llm"
 	"nook/internal/session"
+	"nook/internal/textutil"
 	"nook/internal/tools"
 	"nook/internal/verification"
 )
@@ -203,7 +204,8 @@ func (c *Config) compactStateWithStats(history []llm.Message) (state, beforeTask
 		hasCheckpoint = hasCheckpoint || m.Kind == "checkpoint"
 	}
 	for i, m := range history {
-		if m.Role == "system" {
+		// Retained batches are already folded into the preceding checkpoint.
+		if m.Role == "system" || m.Retained {
 			continue
 		}
 		if m.Kind == "checkpoint" {
@@ -245,6 +247,9 @@ func (c *Config) compactStateWithStats(history []llm.Message) (state, beforeTask
 			}
 		} else if ((m.Role == "assistant" && len(m.ToolCalls) == 0) || (m.Kind == "summary" && !hasCheckpoint)) && strings.TrimSpace(m.Content) != "" {
 			d.Decisions = append(d.Decisions, checkpoint.Text{Source: source, Content: m.Content})
+		}
+		if m.Kind == "steering" && strings.TrimSpace(m.Content) != "" {
+			d.Constraints = append(d.Constraints, checkpoint.Text{Source: source, Content: textutil.Prefix(m.Content, checkpoint.MaxTextBytes)})
 		}
 		for _, img := range m.Images {
 			d.Artifacts = append(d.Artifacts, checkpoint.Artifact{Kind: "image", Path: img.Path, Source: source, SHA256: img.Digest, MediaType: img.MediaType})

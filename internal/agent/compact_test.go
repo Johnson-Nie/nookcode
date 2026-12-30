@@ -124,7 +124,7 @@ func TestSummarizeRetryPolicy(t *testing.T) {
 }
 
 func TestSummarizeRetriesPrivateDraftWithoutDiscardingVisibleOutput(t *testing.T) {
-	srv, calls := cutoffTestServer(t, 1, true)
+	srv, calls := cutoffTestServer(t, 1, true, "<summary>final answer</summary>")
 	var events []Event
 	cfg := &Config{Client: &llm.Client{BaseURL: srv.URL, APIKey: "test", Model: "mock"}, OnEvent: func(e Event) { events = append(events, e) }}
 	summary, _, err := cfg.Summarize(context.Background(), []llm.Message{{Role: "user", Content: "task"}}, nil)
@@ -166,7 +166,7 @@ func TestSummarizeRejectsTruncatedSummaryWithoutRetry(t *testing.T) {
 	}
 }
 
-func TestBuildCompactPromptHasSixSections(t *testing.T) {
+func TestBuildCompactPromptHasSevenSections(t *testing.T) {
 	history := []llm.Message{
 		{Role: "user", Content: "add a test"},
 		{Role: "assistant", Content: "done", ToolCalls: []llm.ToolCall{{ID: "1", Function: llm.FunctionCall{Name: "write", Arguments: "{}"}}}},
@@ -174,8 +174,8 @@ func TestBuildCompactPromptHasSixSections(t *testing.T) {
 	}
 	prompt := testCompactPrompt(t, history, nil)
 	for _, section := range []string{
-		"1. Task summary", "2. Key files", "3. Decisions",
-		"4. Pending", "5. Errors and fixes", "6. Next steps",
+		"1. Task Overview", "2. Progress", "3. Technical Context & Decisions",
+		"4. Errors & Fixes", "5. Active Context", "6. Next Steps", "7. Commitments & Constraints",
 	} {
 		if !strings.Contains(prompt, section) {
 			t.Fatalf("missing section %q", section)
@@ -201,7 +201,7 @@ func TestBuildCompactPromptTruncatesToolResults(t *testing.T) {
 	}
 }
 
-// Phase 4: session_before_compact extras go after section 6 and
+// Phase 4: session_before_compact extras go after section 7 and
 // before the conversation, so a plugin steers what the summary
 // keeps without replacing it.
 func TestBuildCompactPromptExtrasPosition(t *testing.T) {
@@ -211,16 +211,16 @@ func TestBuildCompactPromptExtrasPosition(t *testing.T) {
 		"[plugin todo] Keep the open todos.",
 	}
 	prompt := testCompactPrompt(t, history, extras)
-	sec6 := strings.Index(prompt, "6. Next steps")
+	sec7 := strings.Index(prompt, "7. Commitments & Constraints")
 	extra := strings.Index(prompt, "Additional instructions from plugins:")
 	first := strings.Index(prompt, "[plugin plan]")
 	second := strings.Index(prompt, "[plugin todo]")
 	conv := strings.Index(prompt, "--- conversation ---")
-	if sec6 < 0 || extra < 0 || first < 0 || second < 0 || conv < 0 {
+	if sec7 < 0 || extra < 0 || first < 0 || second < 0 || conv < 0 {
 		t.Fatalf("prompt missing a block:\n%s", prompt)
 	}
-	if !(sec6 < extra && extra < first && first < second && second < conv) {
-		t.Fatalf("extras out of order (want section 6, extras block, plan, todo, conversation):\n%s", prompt)
+	if !(sec7 < extra && extra < first && first < second && second < conv) {
+		t.Fatalf("extras out of order (want section 7, extras block, plan, todo, conversation):\n%s", prompt)
 	}
 }
 
@@ -265,7 +265,7 @@ func TestSummaryRequestHasIndependentBound(t *testing.T) {
 		if n := estimatePromptTokens(request.Messages, nil); n > 2800 {
 			t.Errorf("summary sent over budget: %d", n)
 		}
-		fmt.Fprint(w, textSSE("summary"))
+		fmt.Fprint(w, textSSE("<summary>summary</summary>"))
 	}))
 	defer srv.Close()
 	cfg := &Config{ContextLimit: 4000, Client: &llm.Client{BaseURL: srv.URL, Model: "mock", APIKey: "test", MaxTokens: 500}}
@@ -377,7 +377,7 @@ func TestForkCompactionPreservesWirePrefixAcrossAPIs(t *testing.T) {
 				case 1:
 					fmt.Fprint(w, forkCompactTextSSE(api, "first reply", 1000, 20))
 				case 2:
-					fmt.Fprint(w, forkCompactTextSSE(api, "1. Goal\nShip it.", 1100, 40))
+					fmt.Fprint(w, forkCompactTextSSE(api, "<summary>1. Goal\nShip it.</summary>", 1100, 40))
 				default:
 					fmt.Fprint(w, forkCompactTextSSE(api, "unexpected", 10, 5))
 				}
@@ -468,7 +468,7 @@ func TestForkCompactionInLoopPreservesWirePrefix(t *testing.T) {
 			fmt.Fprint(w, `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"read","arguments":"{\"path\":\"f.txt\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":7500,"completion_tokens":10,"total_tokens":7510}}`+"\n\ndata: [DONE]\n\n")
 		case 2:
 			// Step 2 pre-call compaction: forked summary call!
-			fmt.Fprint(w, forkCompactTextSSE("chat", "1. Goal\nRead f.txt.", 7600, 30))
+			fmt.Fprint(w, forkCompactTextSSE("chat", "<summary>1. Goal\nRead f.txt.</summary>", 7600, 30))
 		default:
 			// Step 2 post-compaction LLM call.
 			fmt.Fprint(w, forkCompactTextSSE("chat", "all done", 400, 10))
@@ -561,7 +561,7 @@ func TestForkCompactionFallsBackOnToolCallEmptyTextAndProviderError(t *testing.T
 					return
 				}
 				w.Header().Set("Content-Type", "text/event-stream")
-				fmt.Fprint(w, forkCompactTextSSE("chat", "fallback summary text", 200, 30))
+				fmt.Fprint(w, forkCompactTextSSE("chat", "<summary>fallback summary text</summary>", 200, 30))
 			}))
 			defer srv.Close()
 
@@ -605,7 +605,7 @@ func TestForkCompactionSkipsForkWhenOverInputBudget(t *testing.T) {
 		b, _ := io.ReadAll(r.Body)
 		bodies = append(bodies, string(b))
 		w.Header().Set("Content-Type", "text/event-stream")
-		fmt.Fprint(w, forkCompactTextSSE("chat", "flattened summary", 100, 20))
+		fmt.Fprint(w, forkCompactTextSSE("chat", "<summary>flattened summary</summary>", 100, 20))
 	}))
 	defer srv.Close()
 
@@ -656,7 +656,7 @@ func TestForkCompactionPreservesUntrustedMaskingAndCustomCompactHistory(t *testi
 			b, _ := io.ReadAll(r.Body)
 			bodies = append(bodies, string(b))
 			w.Header().Set("Content-Type", "text/event-stream")
-			fmt.Fprint(w, forkCompactTextSSE("chat", "safe summary", 100, 10))
+			fmt.Fprint(w, forkCompactTextSSE("chat", "<summary>safe summary</summary>", 100, 10))
 		}))
 		defer srv.Close()
 
@@ -713,7 +713,7 @@ func TestForkCompactionPreservesUntrustedMaskingAndCustomCompactHistory(t *testi
 			b, _ := io.ReadAll(r.Body)
 			bodies = append(bodies, string(b))
 			w.Header().Set("Content-Type", "text/event-stream")
-			fmt.Fprint(w, forkCompactTextSSE("chat", "rebound summary", 100, 10))
+			fmt.Fprint(w, forkCompactTextSSE("chat", "<summary>rebound summary</summary>", 100, 10))
 		}))
 		defer srv.Close()
 
@@ -788,7 +788,7 @@ func TestForkCompactionFailsFastOnAuthAndExhaustedServerErrors(t *testing.T) {
 					return
 				}
 				w.Header().Set("Content-Type", "text/event-stream")
-				fmt.Fprint(w, forkCompactTextSSE("chat", "flat fallback ok", 100, 20))
+				fmt.Fprint(w, forkCompactTextSSE("chat", "<summary>flat fallback ok</summary>", 100, 20))
 			}))
 			defer srv.Close()
 
@@ -824,11 +824,11 @@ func TestForkCompactionFailsFastOnAuthAndExhaustedServerErrors(t *testing.T) {
 	}
 }
 
-func TestForkAndFlatCompactionShareUnifiedSixSections(t *testing.T) {
+func TestForkAndFlatCompactionShareUnifiedSevenSections(t *testing.T) {
 	instr := buildForkCompactInstruction([]string{"[plugin] keep todos"})
 	for _, section := range []string{
-		"1. Task summary", "2. Key files", "3. Decisions",
-		"4. Pending", "5. Errors and fixes", "6. Next steps",
+		"1. Task Overview", "2. Progress", "3. Technical Context & Decisions",
+		"4. Errors & Fixes", "5. Active Context", "6. Next Steps", "7. Commitments & Constraints",
 		"[plugin] keep todos",
 	} {
 		if !strings.Contains(instr, section) {
@@ -846,7 +846,7 @@ func TestSummarizeFlatLowersHighReasoningEffort(t *testing.T) {
 			seenEffort = v
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
-		fmt.Fprint(w, forkCompactTextSSE("chat", "compact brief", 100, 20))
+		fmt.Fprint(w, forkCompactTextSSE("chat", "<summary>compact brief</summary>", 100, 20))
 	}))
 	defer srv.Close()
 

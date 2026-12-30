@@ -32,6 +32,10 @@ func (s *Server) handlePrompt(req Request) {
 			return
 		}
 		ctrl := slashToRequest(req.ID, cmd)
+		if cmd.Name == "/compact" && cmd.Arg != "" {
+			s.enqueueTurn(req)
+			return
+		}
 		switch cmd.Kind {
 		case app.SlashReadOnly:
 			s.handleQuery(ctrl)
@@ -48,6 +52,11 @@ func (s *Server) handlePrompt(req Request) {
 			return
 		}
 	}
+	s.enqueueTurn(req)
+}
+
+// enqueueTurn queues a request that runs as a turn and ends with agent_settled.
+func (s *Server) enqueueTurn(req Request) {
 	req.TurnID = rand.Text()
 	accepted := make(chan struct{})
 	req.accepted = accepted
@@ -68,6 +77,8 @@ func slashToRequest(id string, cmd app.SlashCommand) Request {
 		ctrl.Mode = cmd.Arg
 	case "set_team_mode":
 		ctrl.Mode = cmd.Arg
+	case "compact":
+		ctrl.Message = cmd.Arg
 	case "resume_session":
 		ctrl.Session = cmd.Arg
 	case "rename_session":
@@ -128,6 +139,7 @@ func (s *Server) handleQuery(req Request) {
 	case "usage":
 		s.respond(req, usageResponse{
 			Session: usageJSON(st.sessionUsage), CurrentRun: usageJSON(st.runUsage), Turns: st.turns,
+			AutoCompactTokens: st.autoCompactTokens,
 		}, nil)
 	case "jobs":
 		s.respond(req, struct {

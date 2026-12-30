@@ -359,17 +359,37 @@
   contextWindow, image input) and history replays through the new
   API on the next turn. The switch lasts for the session only; it
   does not rewrite the config file.
-- Compaction: `/compact` replaces narration with a 6-section brief alongside
-  program-preserved source facts and the latest task; the original transcript is
-  saved to `<session>-pre-compact-<time>.jsonl`. It also triggers
-  inside the tool loop, before the next model call, when measured
-  usage plus new content reaches 70% of the window (`-context-limit`, default: the model's `contextWindow`,
-  else 128000). Summary requests use the same bounded retry policy as normal
+- Compaction: `/compact [message]` replaces narration with a 7-section summary
+  from the session's model alongside program-preserved source facts and the
+  latest task, then answers `message` if given (not when compaction fails). The
+  original transcript is saved to `<session>-pre-compact-<time>.jsonl`.
+  Compaction also triggers inside the tool loop, before the next model call,
+  when measured usage plus new content reaches 70% of the window
+  (`-context-limit`, default: the model's `contextWindow`, else 128000).
+  `NOOK_AUTO_COMPACT_OVERRIDE` moves that trigger: a token count (`800000`,
+  `800K`, `0.5M`) or a share of the window (`80%`). Invalid values and values
+  above the window are ignored, and room for the model's output is still
+  reserved. `/usage` shows the effective trigger.
+- Compaction stages: the tool loop first prunes old tool outputs (below), then
+  builds a mechanical ledger without a model call, then asks for a summary. The
+  ledger lists one line per older step (tool, arguments, result excerpt) inside
+  an untrusted-data wrapper, carries any earlier summary forward, and is capped
+  at 2% of the trigger budget (at least 10240 bytes). A summary is requested
+  instead when the ledger would drop lines or the result would exceed 60% of the
+  budget. `/compact` and provider context overflows always use a summary.
+  `session_before_compact` hooks run only for summaries.
+- Recent tool batches stay verbatim after either kind of compaction: 8% of the
+  trigger budget, at least 8000 and at most 40000 estimated tokens, never more
+  than 20% of the budget. The newest batch is always kept, with long results
+  shortened. Overflow recovery keeps none.
+- Summary requests use the same bounded retry policy as normal
   steps (four attempts by default, with backoff and `Retry-After` support).
-  Retries are labelled `Compaction` in `step_retry` events. Failed or truncated
+  Retries are labelled `Compaction` in `step_retry` events. A reply without
+  `<summary></summary>` tags is re-requested with feedback up to four times,
+  then used as is. Failed or truncated
   summaries never replace history. If retries are exhausted, the turn stops
   with an explicit failure report rather than an empty answer.
-  Source facts retain original human instructions, assistant statements and user
+  Source facts retain original human instructions (including mid-turn steering), assistant statements and user
   answers, latest verification attempts (including failures), unresolved errors,
   invocation IDs, job observations and image/output/transcript references.
   They are historical data: permissions and current verification still use live
@@ -406,8 +426,8 @@
   prunes older failed tool outputs that were later resolved by a
   confirmed success for the same invocation. It commits that view only
   if it brings estimated/projected input below 60% of the trigger
-  budget; otherwise it generates a summary.
-  Both paths archive the full transcript and persist the replacement atomically,
+  budget; otherwise it moves to the ledger.
+  All paths archive the full transcript and persist the replacement atomically,
   so resume retains the checkpoint. This trades larger input between checkpoints
   for fewer prefix rewrites; it does not guarantee lower token cost or cache hits.
 - Turn context: mode and `before_agent_start` plugin state are appended after

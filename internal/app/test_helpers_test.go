@@ -15,13 +15,18 @@ import (
 
 func sseMockServer(t *testing.T, onBody func([]byte)) *httptest.Server {
 	t.Helper()
+	// Compaction requests must be answered inside summary tags.
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		if onBody != nil {
 			onBody(body)
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
-		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"hi there\"}}]}\n\n")
+		if bytes.Contains(body, []byte("Context compaction requested")) {
+			fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"<summary>hi there</summary>\"}}]}\n\n")
+		} else {
+			fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"hi there\"}}]}\n\n")
+		}
 		fmt.Fprint(w, "data: {\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5,\"total_tokens\":15}}\n\n")
 		fmt.Fprint(w, "data: [DONE]\n\n")
 	}))

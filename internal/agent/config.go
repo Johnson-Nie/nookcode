@@ -34,6 +34,7 @@ const (
 type CompactStats struct {
 	Mode           string
 	BeforeMessages int
+	Steps          int // ledger-able steps replaced
 	AfterMessages  int
 	BeforeTokens   int
 	AfterTokens    int
