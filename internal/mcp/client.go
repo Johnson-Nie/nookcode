@@ -5,6 +5,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync/atomic"
@@ -17,8 +18,10 @@ const (
 )
 
 // ServerConfig configures one MCP server (either stdio via Command or
-// Streamable HTTP via URL).
+// Streamable HTTP via URL). Type is optional ("stdio", "http", or
+// "streamable-http"); when omitted, it is inferred from URL or Command.
 type ServerConfig struct {
+	Type           string            `json:"type,omitempty"`
 	Command        string            `json:"command,omitempty"`
 	Args           []string          `json:"args,omitempty"`
 	Env            map[string]string `json:"env,omitempty"`
@@ -27,6 +30,44 @@ type ServerConfig struct {
 	Disabled       bool              `json:"disabled,omitempty"`
 	TimeoutSeconds int               `json:"timeoutSeconds,omitempty"`
 	Keep           bool              `json:"keep,omitempty"`
+}
+
+// ResolveTransport validates the optional Type field against Command and URL
+// and returns the effective transport kind: "stdio" or "http".
+func (sc ServerConfig) ResolveTransport() (string, error) {
+	hasURL := strings.TrimSpace(sc.URL) != ""
+	hasCmd := strings.TrimSpace(sc.Command) != ""
+	switch strings.ToLower(strings.TrimSpace(sc.Type)) {
+	case "":
+		switch {
+		case hasURL:
+			return "http", nil
+		case hasCmd:
+			return "stdio", nil
+		default:
+			return "", errors.New("must specify either command (stdio) or url (http)")
+		}
+	case "stdio":
+		if hasURL {
+			return "", errors.New(`type "stdio" cannot be combined with url`)
+		}
+		if !hasCmd {
+			return "", errors.New(`type "stdio" requires command`)
+		}
+		return "stdio", nil
+	case "http", "streamable-http":
+		if hasCmd {
+			return "", fmt.Errorf(`type %q cannot be combined with command`, sc.Type)
+		}
+		if !hasURL {
+			return "", fmt.Errorf(`type %q requires url`, sc.Type)
+		}
+		return "http", nil
+	case "sse":
+		return "", errors.New(`type "sse" (legacy HTTP+SSE transport) is not supported; use "http" or "streamable-http" for Streamable HTTP endpoints`)
+	default:
+		return "", fmt.Errorf("unsupported type %q (use stdio, http, or streamable-http)", sc.Type)
+	}
 }
 
 // Tool describes one tool exposed by an MCP server.

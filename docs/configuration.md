@@ -344,6 +344,7 @@ By default, `nookcode` caches each MCP server's discovered tool catalog in `~/.n
   "mcpIdleMinutes": 15,
   "mcpServers": {
     "github": {
+      "type": "stdio",
       "command": "npx",
       "args": ["-y", "@modelcontextprotocol/server-github"],
       "keep": true
@@ -354,4 +355,5 @@ By default, `nookcode` caches each MCP server's discovered tool catalog in `~/.n
 
 - **`mcpLazyMount`** (default `true`): When `true`, unchanged non-`keep` MCP servers register cached tools at startup and mount on demand on first tool call. Set to `false` to restore eager startup for all servers.
 - **`mcpIdleMinutes`** (default `15`): Minutes of inactivity before unloading an unused non-`keep` MCP client. Set to `0` to never unload idle clients. Active in-flight calls are never torn down mid-flight.
+- **`mcpServers.<name>.type`** (optional): Transport type — `"stdio"`, `"http"`, or `"streamable-http"` (case-insensitive). When omitted, it is inferred from `url` (Streamable HTTP) or `command` (stdio). Legacy `"sse"` transport is not supported and is rejected with an error.
 - **`mcpServers.<name>.keep`** (default `false`): Pins an individual MCP server so it connects eagerly at startup and is never unloaded when idle.
