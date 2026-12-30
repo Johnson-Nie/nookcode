@@ -198,6 +198,21 @@ func TestCompactedEventManual(t *testing.T) {
 	if ev["compact_mode"] != "summary_fork" && ev["compact_mode"] != "summary_flat" {
 		t.Fatalf("compacted compact_mode = %v, want summary_fork or summary_flat", ev["compact_mode"])
 	}
+	if ev["reason"] != "manual" {
+		t.Fatalf("compacted reason = %v, want manual", ev["reason"])
+	}
+	if summary, _ := ev["summary_text"].(string); !strings.Contains(summary, "<CONTEXT_SUMMARY>") {
+		t.Fatalf("compacted summary_text missing <CONTEXT_SUMMARY>: %v", ev["summary_text"])
+	}
+	if _, ok := ev["before_breakdown"].(map[string]any); !ok {
+		t.Fatalf("compacted before_breakdown missing: %v", ev["before_breakdown"])
+	}
+	if afterBD, ok := ev["after_breakdown"].(map[string]any); !ok || afterBD["summary"] == nil {
+		t.Fatalf("compacted after_breakdown missing summary: %v", ev["after_breakdown"])
+	}
+	if archive, _ := ev["archive"].(string); archive == "" {
+		t.Fatalf("compacted archive missing: %v", ev["archive"])
+	}
 	if before, _ := ev["before_tokens"].(float64); before <= 0 {
 		t.Fatalf("compacted before_tokens = %v, want > 0", ev["before_tokens"])
 	}
@@ -253,6 +268,12 @@ func TestCompactedEventAuto(t *testing.T) {
 	ev := d.waitFor("compacted", 5*time.Second)
 	if ev["messages"] != float64(4) || ev["summary_tokens"] != float64(5) {
 		t.Fatalf("compacted = %v, want messages 4 summary_tokens 5", ev)
+	}
+	if ev["reason"] != "auto" {
+		t.Fatalf("compacted reason = %v, want auto", ev["reason"])
+	}
+	if summary, _ := ev["summary_text"].(string); !strings.Contains(summary, "brief") {
+		t.Fatalf("compacted summary_text missing brief: %v", ev["summary_text"])
 	}
 	d.waitFor("agent_settled", 5*time.Second)
 	d.quit(t)

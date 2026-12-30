@@ -212,14 +212,22 @@ type Event struct {
 	ToolMode string `json:"tool_mode,omitempty"`
 	// compacted: the summary's token count (the completion tokens of
 	// the compact call, which generated the summary). Messages
-	// carries the new message count after the compact.
-	SummaryTokens int    `json:"summary_tokens,omitempty"`
-	CompactMode   string `json:"compact_mode,omitempty"`
-	BeforeTokens  int    `json:"before_tokens,omitempty"`
-	AfterTokens   int    `json:"after_tokens,omitempty"`
-	PrunedOutputs int    `json:"pruned_outputs,omitempty"`
-	Steps         int    `json:"steps_summarized,omitempty"`
-	DurationMS    int64  `json:"duration_ms,omitempty"`
+	// carries the new message count after the compact. Reason is "auto"
+	// or "manual". SummaryText is a bounded UTF-8-safe preview of the
+	// rendered summary/ledger message.
+	SummaryTokens int                     `json:"summary_tokens,omitempty"`
+	CompactMode   string                  `json:"compact_mode,omitempty"`
+	BeforeTokens  int                     `json:"before_tokens,omitempty"`
+	AfterTokens   int                     `json:"after_tokens,omitempty"`
+	PrunedOutputs int                     `json:"pruned_outputs,omitempty"`
+	Steps         int                     `json:"steps_summarized,omitempty"`
+	DurationMS    int64                   `json:"duration_ms,omitempty"`
+	SummaryText   string                  `json:"summary_text,omitempty"`
+	SummaryTrunc  bool                    `json:"summary_truncated,omitempty"`
+	BeforeParts   *agent.CompactBreakdown `json:"before_breakdown,omitempty"`
+	AfterParts    *agent.CompactBreakdown `json:"after_breakdown,omitempty"`
+	RetainedCount int                     `json:"retained_messages,omitempty"`
+	Archive       string                  `json:"archive,omitempty"`
 	// get_state answers (also carried in the response data, not events).
 	Streaming   bool `json:"streaming,omitempty"`
 	Queued      int  `json:"queued,omitempty"`

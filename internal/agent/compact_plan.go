@@ -26,7 +26,9 @@ type compactionPlan struct {
 	files, skills   []string
 	archiveName     string
 	keepTask        bool
+	reason          string
 	beforeTokens    int
+	beforeParts     *CompactBreakdown
 	started         time.Time
 }
 
@@ -39,7 +41,9 @@ func (c *Config) planCompaction(msgs []llm.Message, keepTask bool) (*compactionP
 			p.history = append(p.history, m)
 		}
 	}
-	p.beforeTokens = c.contextTokens(c.promptView(c.requestMessagesForEstimate(msgs)), c.Tools)
+	beforeView := c.promptView(c.requestMessagesForEstimate(msgs))
+	p.beforeTokens = c.contextTokens(beforeView, c.Tools)
+	p.beforeParts = estimateCompactBreakdown(beforeView, c.Tools)
 	sources, err := c.checkpointSources(p.history)
 	if err != nil {
 		return nil, fmt.Errorf("load compaction sources: %w", err)
@@ -102,7 +106,14 @@ func (p *compactionPlan) view() compactionView {
 }
 
 func (p *compactionPlan) stats(mode string) CompactStats {
-	return CompactStats{Mode: mode, BeforeMessages: len(p.history), BeforeTokens: p.beforeTokens, Steps: p.steps - p.prior.Steps}
+	return CompactStats{
+		Mode:           mode,
+		Reason:         p.reason,
+		BeforeMessages: len(p.history),
+		BeforeTokens:   p.beforeTokens,
+		BeforeParts:    p.beforeParts,
+		Steps:          p.steps - p.prior.Steps,
+	}
 }
 
 // replacement assembles the new context. Retained batches from earlier turns

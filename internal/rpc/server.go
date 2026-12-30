@@ -179,12 +179,19 @@ func (s *Server) run() error {
 		ev := Event{Type: "compacted", Messages: messages, SummaryTokens: summaryTokens}
 		if s.app != nil && s.app.Cfg != nil && s.app.Cfg.LastCompactStats != nil {
 			st := s.app.Cfg.LastCompactStats
+			ev.Reason = st.Reason
 			ev.CompactMode = st.Mode
 			ev.BeforeTokens = st.BeforeTokens
 			ev.AfterTokens = st.AfterTokens
 			ev.PrunedOutputs = st.PrunedOutputs
 			ev.Steps = st.Steps
 			ev.DurationMS = st.DurationMS
+			ev.SummaryText = st.SummaryText
+			ev.SummaryTrunc = st.SummaryTrunc
+			ev.BeforeParts = st.BeforeParts
+			ev.AfterParts = st.AfterParts
+			ev.RetainedCount = st.RetainedCount
+			ev.Archive = st.Archive
 		}
 		s.writeEvent(ev)
 	}
