@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"net/url"
+	"sort"
 	"strings"
 
 	"nook/internal/approvalmode"
@@ -166,6 +167,22 @@ func Validate(f *File) error {
 	if len(f.Hooks) > 0 {
 		if _, err := hooks.NewRunner("", f.Hooks); err != nil {
 			return err
+		}
+	}
+	if len(f.MCPServers) > 0 {
+		names := make([]string, 0, len(f.MCPServers))
+		for name := range f.MCPServers {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			sc := f.MCPServers[name]
+			if sc.Disabled {
+				continue
+			}
+			if _, err := sc.ResolveTransport(); err != nil {
+				return fmt.Errorf("mcpServers.%s: %w", name, err)
+			}
 		}
 	}
 	if f.WebSearch != nil {

@@ -73,15 +73,17 @@ func connectServer(ctx context.Context, serverName string, sc ServerConfig, work
 	}
 	var (
 		transport Transport
+		kind      string
 		err       error
 	)
-	switch {
-	case strings.TrimSpace(sc.URL) != "":
-		transport, err = NewHTTPTransport(sc.URL, sc.Headers, &http.Client{Timeout: timeout})
-	case strings.TrimSpace(sc.Command) != "":
-		transport, err = StartStdio(sc.Command, sc.Args, sc.Env, workDir)
-	default:
-		err = errors.New("must specify either command (stdio) or url (http)")
+	kind, err = sc.ResolveTransport()
+	if err == nil {
+		switch kind {
+		case "http":
+			transport, err = NewHTTPTransport(sc.URL, sc.Headers, &http.Client{Timeout: timeout})
+		case "stdio":
+			transport, err = StartStdio(sc.Command, sc.Args, sc.Env, workDir)
+		}
 	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("mcp server %q: %w", serverName, err)
