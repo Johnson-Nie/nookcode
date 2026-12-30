@@ -279,18 +279,8 @@ func (t *taskRun) maybeCompact() error {
 // settleNoToolCalls handles a model response without tool calls.
 // Returns (finished, breakToStepCap, err).
 func (t *taskRun) settleNoToolCalls(assistant llm.Message, canContinue, collectedAfterResponse bool) (bool, bool, error) {
-	if t.c.background != nil && t.c.background.pending > 0 {
-		if !canContinue {
-			return false, true, nil
-		}
-		select {
-		case done := <-t.c.background.done:
-			t.msgs = t.c.deliverSubtask(t.msgs, done)
-			return false, false, nil
-		case <-t.ctx.Done():
-			_, _, err := t.fail(TerminalAbort, t.ctx.Err())
-			return true, false, err
-		}
+	if handled, finished, breakToCap, err := t.awaitChildren(canContinue); handled {
+		return finished, breakToCap, err
 	}
 	if collectedAfterResponse {
 		if stopped, err := t.drainIfBlocked(true); stopped {

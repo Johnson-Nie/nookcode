@@ -701,7 +701,7 @@ func TestTeamMemberRepliesToLeadThroughSupervisor(t *testing.T) {
 func TestHandleMemberTeamRequiresMember(t *testing.T) {
 	c := &Config{Exec: &tools.Executor{Root: t.TempDir()}, Tools: ToolDefs(), Mode: approvalmode.Auto}
 	openSubtaskTestSession(t, c)
-	if _, err := c.handleMemberTeam("", "team_send", &teamRelay{To: "lead", Body: "hi"}); err == nil {
+	if _, err := c.handleMemberTeam("", "inv-test", "team_send", &teamRelay{To: "lead", Body: "hi"}); err == nil {
 		t.Fatal("an unnamed child must not use team tools")
 	}
 }

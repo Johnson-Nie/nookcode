@@ -140,6 +140,7 @@ func (c *Config) runTask(ctx context.Context, history []llm.Message, reviewInten
 		canContinue := !hasCap || step+1 < steps
 		t.receiveSteering(false, nil)
 		t.msgs = c.collectBackgroundSubtasks(t.msgs)
+		t.msgs = c.collectChildMessages(t.msgs)
 		t.msgs, t.pending = c.collectFinishedJobs(t.msgs, t.pending)
 		if c.persistErr != nil {
 			return t.lastText, t.total, c.persistErr

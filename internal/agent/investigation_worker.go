@@ -31,6 +31,9 @@ type investigationSpec struct {
 	Profile                                string `json:",omitempty"`
 	Member                                 string `json:",omitempty"` // team member name; enables member mailbox tools
 	TaskID                                 string `json:",omitempty"` // claimed team task; asks for a status line
+	AgentType                              string `json:",omitempty"` // named delegate agent type
+	CacheID                                string `json:",omitempty"` // subtask whose prompt cache lineage a follow-up keeps
+	AgentPrompt                            string `json:",omitempty"` // that type's standing instructions
 	WorktreeRoot                           string `json:",omitempty"`
 	SandboxBin                             string `json:",omitempty"`
 	Untrusted, Sandbox, ImageInput         bool
@@ -78,6 +81,9 @@ type teamRelay struct {
 type investigationResult struct {
 	Report       session.SubtaskResult
 	StorageError string
+	// FullAnswer is the answer when Report.Result had to be truncated, up to
+	// maxSubtaskReportBytes; the supervisor saves it as the report file.
+	FullAnswer string `json:",omitempty"`
 }
 
 type investigationReply struct {
@@ -259,9 +265,15 @@ func (p *investigationPeer) run(ctx context.Context, s *investigationSpec) (resu
 	} else {
 		p.reviewer = s.Client.CloneWithCacheKey(approvalReviewCacheKey(s.Client.PromptCacheKey))
 	}
-	defs, prompt, _ := subtaskToolsAndPrompt(s.Profile, s.Writable, s.Tools)
+	defs, _, _ := subtaskToolsAndPrompt(s.Profile, s.Writable, s.Tools)
 	if s.Member != "" {
 		defs = append(defs, tools.TeamMemberToolDefs()...)
+	} else {
+		defs = append(defs, tools.ChildToolDefs()...)
+	}
+	prompt := subtaskPromptFor(s.Profile, s.Writable, defs)
+	if s.AgentPrompt != "" {
+		prompt += fmt.Sprintf("\n\nInstructions for agent type %q:\n%s", s.AgentType, s.AgentPrompt)
 	}
 	prompt += teamChildPrompt(s.Member, s.TaskID)
 	c := &Config{
@@ -343,6 +355,9 @@ func (p *investigationPeer) run(ctx context.Context, s *investigationSpec) (resu
 	answer = strings.ToValidUTF8(answer, "\uFFFD")
 	result.Report.Result = textutil.Prefix(answer, session.MaxSubtaskResultBytes)
 	result.Report.Truncated = len(result.Report.Result) < len(answer)
+	if result.Report.Truncated {
+		result.FullAnswer = textutil.Prefix(answer, maxSubtaskReportBytes)
+	}
 	if c.persistErr != nil {
 		result.StorageError = c.persistErr.Error()
 	}
