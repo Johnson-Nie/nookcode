@@ -88,22 +88,41 @@ func TestMessageParentOutsideChildFails(t *testing.T) {
 func TestChildMessageReachesParentModel(t *testing.T) {
 	c := subtaskConfig(t)
 	var childTools, parentBody string
-	srv, _ := scriptedServer(t, func(i int, req scriptedRequest) (int, string) {
-		switch i {
-		case 0:
-			return 200, toolCallSSE("del-1", tools.DelegateTool, `{"task":"find the config loader","context":""}`)
-		case 1:
-			childTools = req.body
-			return 200, toolCallSSE("msg-1", tools.MessageParentTool, `{"message":"two loaders exist; which one?"}`)
-		case 2:
+	var mu sync.Mutex
+	childSteps, leadSteps := 0, 0
+	seen := make(chan struct{})
+	var once sync.Once
+	// The child stays running until the parent's model has its message, so
+	// the message has to reach the parent without waiting for the child.
+	srv, _ := scriptedServer(t, func(_ int, req scriptedRequest) (int, string) {
+		if strings.Contains(req.body, "You started fresh") {
+			mu.Lock()
+			childSteps++
+			n := childSteps
+			if n == 1 {
+				childTools = req.body
+			}
+			mu.Unlock()
+			if n == 1 {
+				return 200, toolCallSSE("msg-1", tools.MessageParentTool, `{"message":"two loaders exist; which one?"}`)
+			}
+			select {
+			case <-seen:
+			case <-req.ctx.Done():
+			}
 			return 200, textSSE("internal/config/load.go")
-		case 3:
-			parentBody = req.body
-			return 200, textSSE("done")
-		default:
-			t.Fatalf("unexpected request %d", i)
-			return 500, ""
 		}
+		mu.Lock()
+		defer mu.Unlock()
+		leadSteps++
+		if leadSteps == 1 {
+			return 200, toolCallSSE("del-1", tools.DelegateTool, `{"task":"find the config loader","context":""}`)
+		}
+		if strings.Contains(req.body, "two loaders exist; which one?") {
+			parentBody = req.body
+			once.Do(func() { close(seen) })
+		}
+		return 200, textSSE("done")
 	})
 	defer srv.Close()
 	c.Client = &llm.Client{API: "chat", APIKey: "k", Provider: "p", Model: "m", BaseURL: srv.URL, MaxTokens: 128}

@@ -104,6 +104,8 @@ func (c *Config) runTask(ctx context.Context, history []llm.Message, reviewInten
 			c.addObservedUsage(&runUsage, c.background.usage)
 			c.background = nil
 		}
+		// Messages the turn could not act on stay in history for the next one.
+		c.collectChildMessages(nil)
 	}()
 
 	steps, hasCap := c.EffectiveMaxSteps()

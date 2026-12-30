@@ -43,7 +43,7 @@ func (c *Config) resolveInvestigation() (investigationChoice, error) {
 func (c *Config) resolveInvestigationModel(requested string) (investigationChoice, error) {
 	inherit := investigationChoice{inherit: true}
 	requested = strings.TrimSpace(requested)
-	if requested != "" && c != nil && c.Client != nil && requested == c.Client.Model {
+	if requested == "inherit" || requested != "" && c != nil && c.Client != nil && requested == c.Client.Model {
 		return inherit, nil
 	}
 	if c == nil || c.Client == nil || c.Exec == nil || c.ProviderName == "" {

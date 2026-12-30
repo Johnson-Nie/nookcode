@@ -38,7 +38,7 @@ func (c *Config) subtaskControl(argsJSON string) (tools.ToolResult, error) {
 		if !c.hasLiveSubtask(id) {
 			return tools.ToolResult{}, fmt.Errorf("no running subtask %q; use action list for current ids", id)
 		}
-		if !c.SteerSubtask(id, subtaskSteerPrefix+args.Message) {
+		if !c.steerFromAgent(id, subtaskSteerPrefix+args.Message) {
 			return tools.ToolResult{}, fmt.Errorf("subtask %q is finishing or its message queue is full; wait for its receipt", id)
 		}
 		return tools.ToolResult{Text: fmt.Sprintf(`{"steered":true,"id":%q}`, id)}, nil

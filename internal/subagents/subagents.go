@@ -45,6 +45,7 @@ type Type struct {
 	Tools       []string // nil keeps the profile's full tool set
 	MaxSteps    int      // 0 keeps the configured profile cap
 	Model       string   // "" keeps the default child model
+	MCPServers  []string // configured MCP servers whose tools the child may call
 	Prompt      string   // body after the frontmatter
 	Path        string
 }
@@ -135,6 +136,14 @@ func Parse(fallbackName, text, path string) (Type, error) {
 				t.Model = v
 			case "tools":
 				t.Tools = parseList(v)
+			case "mcpServers":
+				t.MCPServers = parseList(v)
+				if len(t.MCPServers) == 0 {
+					return Type{}, errors.New("mcpServers is empty; list them on one line, separated by commas")
+				}
+			case "disallowedTools", "permissionMode":
+				// Ignoring a restriction would grant more than the author meant.
+				return Type{}, fmt.Errorf("%s is not supported; list the allowed tools in tools", k)
 			case "maxSteps":
 				n, err := strconv.Atoi(v)
 				if err != nil || n < 1 || n > MaxSteps {

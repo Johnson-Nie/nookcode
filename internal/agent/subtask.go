@@ -115,37 +115,6 @@ func isWritableDelegateArgs(argsJSON string) bool {
 	return json.Unmarshal([]byte(argsJSON), &args) == nil && args.Writable
 }
 
-var foregroundSteerPoll = 250 * time.Millisecond
-
-func (c *Config) waitForeground(ctx context.Context, d *delegation) (subtaskCompletion, bool) {
-	doneCh := make(chan subtaskCompletion, 1)
-	go func() { doneCh <- d.run() }()
-	if c.HasPendingSteering == nil {
-		return <-doneCh, false
-	}
-	tick := time.NewTicker(foregroundSteerPoll)
-	defer tick.Stop()
-	for {
-		select {
-		case done := <-doneCh:
-			return done, false
-		case <-tick.C:
-			if ctx.Err() != nil || !c.HasPendingSteering() {
-				continue
-			}
-			// Prefer settling directly if the child already finished.
-			select {
-			case done := <-doneCh:
-				return done, false
-			default:
-			}
-			if c.promoteRunningSubtask(d, doneCh) {
-				return subtaskCompletion{}, true
-			}
-		}
-	}
-}
-
 func (c *Config) delegate(ctx context.Context, inv llm.ToolInvocation, argsJSON string, intent approvalIntent, total *llm.Usage) (res tools.ToolResult, background *delegation, promoted bool, stopParent, toolErr error) {
 	if c.Session == nil || c.Exec == nil {
 		return res, nil, false, nil, errors.New("delegation requires a workspace and a parent session")
@@ -344,6 +313,9 @@ func (c *Config) delegate(ctx context.Context, inv llm.ToolInvocation, argsJSON 
 	if spec != nil {
 		// Both require team mode, which was checked above.
 		spec.Member, spec.TaskID = member, taskID
+		if agentType != nil {
+			c.grantAgentMCP(spec, agentType)
+		}
 	}
 	if spec != nil && continueID != "" {
 		// A follow-up keeps the earlier child's prompt cache lineage.
@@ -435,6 +407,7 @@ func (d *delegation) run() subtaskCompletion {
 	} else {
 		result = host.run(d.ctx, d.spec)
 	}
+	undelivered := d.parent.activeSubtasks.undelivered(inv.ID)
 	cancelErr := d.parent.activeSubtasks.finish(inv.ID)
 	report := result.Report
 	report.InvocationID, report.Transcript = inv.ID, d.store.Path
@@ -460,7 +433,7 @@ func (d *delegation) run() subtaskCompletion {
 	}
 	// A completed team task stores the summary that names the kept worktree.
 	taskDone := false
-	if d.taskID != "" && report.Status == "completed" && d.parent != nil && d.parent.Session != nil {
+	if d.taskID != "" && report.Status == "completed" && !result.Unfinished && !unfinishedReport(baseResult) && d.parent != nil && d.parent.Session != nil {
 		report.Result, report.Truncated = withWorktreeSummary()
 		owner := d.member
 		if owner == "" {
@@ -485,6 +458,9 @@ func (d *delegation) run() subtaskCompletion {
 			d.parent.keptWorktrees.register(d.wt)
 		}
 		report.Result, report.Truncated = withWorktreeSummary()
+	}
+	if note, cut := appendUndelivered(report.Result, undelivered); len(undelivered) > 0 {
+		report.Result, report.Truncated = note, report.Truncated || cut
 	}
 	var wtID string
 	if d.wt != nil && d.wt.keep {

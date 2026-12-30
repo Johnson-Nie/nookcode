@@ -275,7 +275,7 @@ func (c *Config) sendTeamMessage(from, to, body string) (map[string]any, error) 
 	}
 	steered := false
 	if member.InvocationID != "" {
-		steered = c.SteerSubtask(member.InvocationID, fmt.Sprintf("[mailbox from %s]: %s", msg.From, msg.Body))
+		steered = c.steerFromAgent(member.InvocationID, fmt.Sprintf("[mailbox from %s]: %s", msg.From, msg.Body))
 	}
 	return map[string]any{"message": msg, "steered": steered}, nil
 }

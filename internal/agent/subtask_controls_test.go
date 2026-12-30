@@ -192,8 +192,8 @@ func TestSubtaskControlListSteerCancel(t *testing.T) {
 	}
 	select {
 	case got := <-c.activeSubtasks.steerChannel("inv-1"):
-		if got != subtaskSteerPrefix+"also check tests" {
-			t.Fatalf("steered text = %q", got)
+		if got.User || got.Text != subtaskSteerPrefix+"also check tests" {
+			t.Fatalf("steered text = %+v", got)
 		}
 	default:
 		t.Fatal("steer did not queue a message")

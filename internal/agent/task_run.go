@@ -108,33 +108,6 @@ func (t *taskRun) denyWritableDelegateInPlan(tc llm.ToolCall, argsJSON string) b
 	return true
 }
 
-func (t *taskRun) receiveSteering(finishing bool, remainingCalls []llm.ToolCall, startedInvocation ...string) bool {
-	if t.c.ReceiveSteering == nil || t.ctx.Err() != nil {
-		return false
-	}
-	received := false
-	t.c.ReceiveSteering(finishing, func(text string) bool {
-		if t.ctx.Err() != nil {
-			return false
-		}
-		if len(remainingCalls) > 0 {
-			results := t.c.rejectSkippedTools(remainingCalls, errors.New("the user updated the task before these calls ran"), startedInvocation...)
-			t.msgs = append(t.msgs, results...)
-			remainingCalls = nil
-		}
-		msg := llm.Message{Role: "user", Kind: "steering", Content: text}
-		t.c.persist(msg)
-		if t.c.persistErr != nil {
-			return false
-		}
-		t.msgs = append(t.msgs, msg)
-		t.reviewIntent.Updates = append(t.reviewIntent.Updates, text)
-		received = true
-		return true
-	})
-	return received
-}
-
 func (t *taskRun) finishBlocked() (string, llm.Usage, error) {
 	blocked := fmt.Errorf("task blocked: %d tool attempts failed without proven state or result progress", t.c.maxFailedFixAttempts())
 	if t.ctx.Err() == nil {

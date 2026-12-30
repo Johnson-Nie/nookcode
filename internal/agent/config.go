@@ -118,6 +118,9 @@ type Config struct {
 	// HasPendingSteering reports whether a steering message is queued without
 	// consuming it, allowing foreground delegate calls to promote to background.
 	HasPendingSteering func() bool
+	// relayedSteer is set by a child worker while delivering a message another
+	// agent wrote, so it is not recorded as the user's intent.
+	relayedSteer bool
 	// TraceRequests emits content-free request diagnostics and audits each attempt.
 	TraceRequests bool
 	Ask           func(ApprovalRequest) (bool, error) // nil = use stdin prompt
@@ -299,6 +302,7 @@ func (c *Config) ClearWorktrees() {
 	}
 	c.worktrees.clear()
 	c.keptWorktrees.removeAll()
+	c.childMsgs.drain()
 }
 
 // ResetSessionState clears guards and token accounting owned by one session.
