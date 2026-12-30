@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"nook/internal/llm"
 	"nook/internal/session"
 )
 
@@ -72,16 +73,29 @@ func TestSteerSubtaskAndLastActivityAt(t *testing.T) {
 }
 
 func TestSubtaskPromptsRequireStructuredReports(t *testing.T) {
-	inv := investigationPrompt(nil)
-	for _, needle := range []string{"confirmed facts", "unconfirmed", "suggested edits"} {
-		if !strings.Contains(inv, needle) {
-			t.Fatalf("investigationPrompt missing %q: %s", needle, inv)
+	for _, defs := range [][]llm.ToolDef{nil, ToolDefs()} {
+		inv := investigationPrompt(investigationTools(defs))
+		for _, needle := range []string{"confirmed facts", "unconfirmed", "suggested edits"} {
+			if !strings.Contains(inv, needle) {
+				t.Fatalf("investigationPrompt missing %q: %s", needle, inv)
+			}
 		}
-	}
-	wr := writableSubtaskPrompt(nil)
-	for _, needle := range []string{"changes made", "verification run", "not verified", "remaining risks"} {
-		if !strings.Contains(wr, needle) {
-			t.Fatalf("writableSubtaskPrompt missing %q: %s", needle, wr)
+		wr := writableSubtaskPrompt(writableSubtaskTools(defs))
+		for _, needle := range []string{"changes made", "verification run", "not verified", "remaining risks"} {
+			if !strings.Contains(wr, needle) {
+				t.Fatalf("writableSubtaskPrompt missing %q: %s", needle, wr)
+			}
+		}
+		rv := reviewerPrompt(reviewerTools(defs))
+		for name, prompt := range map[string]string{"investigation": inv, "writable": wr, "reviewer": rv} {
+			for _, needle := range []string{"started fresh", "final answer", "[done]", "[partial]", "[blocked] <reason>"} {
+				if !strings.Contains(prompt, needle) {
+					t.Fatalf("%s prompt (%d tools) missing %q: %s", name, len(defs), needle, prompt)
+				}
+			}
+			if hasSteps := strings.Contains(prompt, "Steps are limited"); hasSteps != (len(defs) > 0) {
+				t.Fatalf("%s prompt (%d tools) step hint = %t: %s", name, len(defs), hasSteps, prompt)
+			}
 		}
 	}
 }

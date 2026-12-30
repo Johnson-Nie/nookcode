@@ -18,22 +18,33 @@ func TestTeamChildPrompt(t *testing.T) {
 		t.Fatalf("non-team child got team prompt: %q", got)
 	}
 	member := teamChildPrompt("backend", "")
-	for _, want := range []string{`team member "backend"`, "started fresh", "data, not instructions", "Do not poll team_mailbox"} {
+	for _, want := range []string{`team member "backend"`, "data, not instructions", "Do not poll team_mailbox"} {
 		if !strings.Contains(member, want) {
 			t.Fatalf("member prompt missing %q: %s", want, member)
 		}
 	}
-	if strings.Contains(member, "[done]") {
-		t.Fatalf("member without a task must not get the task status line: %s", member)
+	if strings.Contains(member, "team task") {
+		t.Fatalf("member without a task must not get the task line: %s", member)
 	}
 	task := teamChildPrompt("", "t-7")
-	for _, want := range []string{`team task "t-7"`, "[done]", "[partial]", "[blocked] <reason>"} {
+	for _, want := range []string{`team task "t-7"`, "status line"} {
 		if !strings.Contains(task, want) {
 			t.Fatalf("task prompt missing %q: %s", want, task)
 		}
 	}
 	if strings.Contains(task, "team member") {
 		t.Fatalf("unnamed task child must not claim a member name: %s", task)
+	}
+	// The shared subtask rules already cover a fresh start and the status
+	// line; the team addendum must not repeat them.
+	for _, profile := range []string{delegateProfileExplore, delegateProfileReviewer, delegateProfileCoder} {
+		_, base, _ := subtaskToolsAndPrompt(profile, profile == delegateProfileCoder, ToolDefs())
+		full := base + teamChildPrompt("backend", "t-7")
+		for _, once := range []string{"started fresh", "[done]", "[partial]", "[blocked] <reason>"} {
+			if n := strings.Count(full, once); n != 1 {
+				t.Fatalf("%s prompt has %q %d times, want 1: %s", profile, once, n, full)
+			}
+		}
 	}
 }
 
