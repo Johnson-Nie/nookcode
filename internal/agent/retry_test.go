@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -146,8 +147,9 @@ func TestRunNeverRetries401(t *testing.T) {
 // reasoning_content delta ("partial-thinking") and the success
 // streams thinking ("real-thinking") before its text; otherwise the
 // cut-off delta is text ("partial-") and the success is text only.
-func cutoffTestServer(t *testing.T, cutCount int32, thinking bool) (*httptest.Server, *int32) {
+func cutoffTestServer(t *testing.T, cutCount int32, thinking bool, answer ...string) (*httptest.Server, *int32) {
 	t.Helper()
+	final, _ := json.Marshal(append(answer, "final answer")[0])
 	var calls int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n := atomic.AddInt32(&calls, 1)
@@ -167,7 +169,7 @@ func cutoffTestServer(t *testing.T, cutCount int32, thinking bool) (*httptest.Se
 		if thinking {
 			fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"real-thinking\"}}]}\n\n")
 		}
-		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"final answer\"}}]}\n\n")
+		fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":%s}}]}\n\n", final)
 		fmt.Fprint(w, "data: {\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5,\"total_tokens\":15}}\n\n")
 		fmt.Fprint(w, "data: [DONE]\n\n")
 	}))

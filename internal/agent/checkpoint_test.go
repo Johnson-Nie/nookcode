@@ -93,7 +93,7 @@ func TestPruneCheckpointPersistsAndPreservesNewestBatch(t *testing.T) {
 	}
 }
 
-func TestCheckpointFallsBackToSummaryWithoutEnoughHeadroom(t *testing.T) {
+func TestCheckpointFallsBackToLedgerWithoutEnoughHeadroom(t *testing.T) {
 	msgs := []llm.Message{{Role: "user", Kind: "task", Content: "keep the sources"}, {Role: "assistant", Content: strings.Repeat("decision", 5000)}}
 	msgs = appendFixtureBatch(msgs, 0, 1000)
 	calls := 0
@@ -104,8 +104,8 @@ func TestCheckpointFallsBackToSummaryWithoutEnoughHeadroom(t *testing.T) {
 	if _, _, err := cfg.compactInLoop(context.Background(), msgs, nil); err != nil {
 		t.Fatal(err)
 	}
-	if calls != 1 {
-		t.Fatal("insufficient headroom did not fall back to summary")
+	if calls != 0 || cfg.LastCompactStats.Mode != "mechanical" {
+		t.Fatalf("insufficient headroom: summary calls=%d stats=%+v", calls, cfg.LastCompactStats)
 	}
 }
 
@@ -136,7 +136,7 @@ func TestPruneCheckpointDoesNotPersistTransientContext(t *testing.T) {
 	}
 }
 
-func TestCheckpointLargeRawResultsFallBackToSummary(t *testing.T) {
+func TestCheckpointLargeRawResultsFallBackToLedger(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	store, err := session.New("large-checkpoint")
 	if err != nil {
@@ -164,8 +164,8 @@ func TestCheckpointLargeRawResultsFallBackToSummary(t *testing.T) {
 	if _, _, err := cfg.compactInLoop(context.Background(), msgs, nil); err != nil {
 		t.Fatal(err)
 	}
-	if !called {
-		t.Fatal("oversized raw checkpoint did not use summary")
+	if called || cfg.LastCompactStats.Mode != "mechanical" {
+		t.Fatalf("oversized raw checkpoint: summary=%v stats=%+v", called, cfg.LastCompactStats)
 	}
 	if _, err := session.Load(store.ID); err != nil {
 		t.Fatalf("checkpoint cannot be resumed: %v", err)

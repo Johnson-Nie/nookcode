@@ -282,7 +282,8 @@ echoed in the response):
   Any `approval_request`, `continuation_request`, or `question_request`
   replayed from another connection is historical only and cannot be
   answered (`pending_approvals` is always `[]`).
-- `usage` returns lifetime `session` and `current_run` usage. Treat counts
+- `usage` returns lifetime `session` and `current_run` usage, plus
+  `auto_compact_tokens`, the estimated prompt size that triggers compaction. Treat counts
   as subtotals when their corresponding completeness flag is false.
   `metering_available` indicates whether lifetime metering can be read.
   `cost_usd` and `current_run_cost_usd` are present only when the respective
@@ -300,6 +301,9 @@ echoed in the response):
   timestamps; two created in the same second get a `-1`, `-2`…
   suffix, so a new session never reopens the old file.
 - `clear` / `compact` → `{"ok":true}` (same as the REPL commands).
+  `compact` with a non-empty `message` (or a `prompt` of `/compact <message>`)
+  runs as a turn instead: it gets a prompt acceptance response, emits
+  `compacted`, answers the message, and ends with `agent_settled`.
   An unavailable compaction budget returns an error response with
   `data.reason` set to `"budget_unavailable"`. Query `get_state` for the
   effective budget limits and dollar-cap status.
@@ -328,6 +332,9 @@ echoed in the response):
   appended after each task. They are turn-internal records, not additional user
   tasks; rollback removes them with their task. Automatic compaction retains
   the active task's snapshot alongside its summary.
+  The compaction text is a `kind:"ledger"` or `kind:"summary"` user record.
+  Tool batches kept verbatim carry `retained:true`; a `kind:"retained_notice"`
+  record introduces those from earlier turns.
   Compaction also retains `kind:"checkpoint"` user records containing versioned
   historical source facts, independent of the model's summary. The latest task
   stays a rollback boundary, with its summary and full facts after it; a preceding
@@ -501,11 +508,12 @@ arrived, a later error ends the turn instead. A turn that still fails reports
   text and the grace call (if any) failed too. The GUI waits for this event, never for the
   `prompt` response. `tool_mode` is the loop's tool mode at the end
   of the turn, so the GUI knows which tools the next turn offers.
-- `compacted` `{"messages":N,"summary_tokens":N}` — a context checkpoint
+- `compacted` `{"messages":N,"summary_tokens":N,"compact_mode":"...","before_tokens":N,"after_tokens":N,"pruned_outputs":N,"steps_summarized":N,"duration_ms":N}` — a context checkpoint
   succeeded (manual `/compact` or automatic inside the tool loop): the
   history was replaced by a summary or a pruned context. `messages` is the new
   message count; `summary_tokens` is the compact call's completion-token count,
-  or zero when older tool outputs were pruned without a model call. The
+  or zero when no model was called. `compact_mode` is `prune`, `mechanical`
+  (step ledger), `summary_fork`, `summary_flat` or `summary`. The
   CLI and TUI print `[compact]`; the
   GUI should re-fetch `history` after this event, since the
   transcript it holds is now stale.

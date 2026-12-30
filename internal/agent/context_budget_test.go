@@ -46,7 +46,7 @@ func TestCompactsInsideToolLoop(t *testing.T) {
 				t.Errorf("active task lost: %+v", request.Messages)
 			}
 			saved, err := session.Load(store.ID)
-			if err != nil || len(saved) != 3 || saved[0].Content != "read f" || saved[2].Kind != "checkpoint" {
+			if err != nil || len(saved) != 5 || saved[0].Content != "read f" || saved[2].Kind != "checkpoint" || !saved[3].Retained {
 				t.Errorf("checkpoint = %+v, %v", saved, err)
 			}
 			fmt.Fprint(w, `data: {"choices":[{"delta":{"content":"done"}}]}`+"\n\n")
@@ -146,7 +146,7 @@ func TestRunCompactionRetriesTransientFailure(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		if call == 2 {
-			fmt.Fprint(w, textSSE("verification remains pending"))
+			fmt.Fprint(w, textSSE("<summary>verification remains pending</summary>"))
 		} else {
 			fmt.Fprint(w, textSSE("verification complete"))
 		}

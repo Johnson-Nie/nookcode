@@ -490,7 +490,7 @@ func TestPropertyPromptCachePrefixAndToolSchemaImmutability(t *testing.T) {
 			}
 			w.Header().Set("Content-Type", "text/event-stream")
 			if n == 2 {
-				fmt.Fprint(w, textSSE("1. Task summary\ncompacted"))
+				fmt.Fprint(w, textSSE("<summary>1. Task summary\ncompacted</summary>"))
 				return
 			}
 			fmt.Fprint(w, textSSE("recovered answer"))

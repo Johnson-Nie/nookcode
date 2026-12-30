@@ -66,7 +66,7 @@ var builtinSlashCommands = []SlashCommandSpec{
 	{Name: "/undo", Usage: "/undo", Description: "Revert file edits made during the last turn", RPCType: "undo", Kind: SlashControl},
 	{Name: "/rollback", Usage: "/rollback [N]", Description: "Drop the last N turns (default 1) with backup", TakesArg: true, RPCType: "rollback", Kind: SlashControl},
 	{Name: "/export", Usage: "/export [path]", Description: "Export current session transcript to Markdown", TakesArg: true, RPCType: "export", Kind: SlashControl},
-	{Name: "/compact", Usage: "/compact", Description: "Summarize conversation context into a checkpoint", RPCType: "compact", Kind: SlashControl},
+	{Name: "/compact", Usage: "/compact [message]", Description: "Summarize context into a checkpoint, then answer the optional message", TakesArg: true, RPCType: "compact", Kind: SlashControl},
 	{Name: "/clear", Usage: "/clear", Description: "Drop conversation context from the prompt", RPCType: "clear", Kind: SlashControl},
 	{Name: "/prune-artifacts", Usage: "/prune-artifacts", Description: "Remove unreferenced image blobs older than 7 days", RPCType: "prune_artifacts", Kind: SlashControl},
 	{Name: "/quit", Aliases: []string{"/exit"}, Usage: "/quit, /exit", Description: "Close session jobs and exit", RPCType: "quit", Kind: SlashControl},
@@ -96,6 +96,10 @@ func ParseSlashCommand(line string) (SlashCommand, bool) {
 	}
 	rawCmd, rawArg, _ := strings.Cut(line, " ")
 	arg := strings.TrimSpace(rawArg)
+	// The follow-up message may start on the next line.
+	if first, rest, ok := strings.Cut(line, "\n"); ok && strings.TrimSpace(first) == "/compact" {
+		rawCmd, arg = "/compact", strings.TrimSpace(rest)
+	}
 	switch rawCmd {
 	case "/help":
 		if arg != "" {
@@ -233,10 +237,7 @@ func ParseSlashCommand(line string) (SlashCommand, bool) {
 	case "/export":
 		return SlashCommand{Name: "/export", Arg: arg, RPCType: "export", Kind: SlashControl}, true
 	case "/compact":
-		if arg != "" {
-			return SlashCommand{}, false
-		}
-		return SlashCommand{Name: "/compact", RPCType: "compact", Kind: SlashControl}, true
+		return SlashCommand{Name: "/compact", Arg: arg, RPCType: "compact", Kind: SlashControl}, true
 	case "/clear":
 		if arg != "" {
 			return SlashCommand{}, false
@@ -443,6 +444,7 @@ func (r *Runner) handleSlashCommand(ctx context.Context, line string) (quit, han
 		return true, true
 	case "/usage":
 		r.Print("[usage] session: %s\n[usage] current run: %s", r.SessionUsage, r.RunUsage)
+		r.printAutoCompact()
 	case "/prune-artifacts":
 		report, err := session.PruneArtifacts(ctx, time.Now())
 		r.Print("[retention] removed %d unreferenced image blobs (%d bytes)", report.DeletedBlobs, report.ReclaimedBytes)
@@ -470,6 +472,9 @@ func (r *Runner) handleSlashCommand(ctx context.Context, line string) (quit, han
 		}
 	case "/compact":
 		r.doCompact(ctx)
+		if cmd.Arg != "" && r.LastErr == nil && ctx.Err() == nil {
+			r.runOnce(ctx, cmd.Arg)
+		}
 	case "/skill":
 		n, err := r.LoadSkill(cmd.Arg)
 		r.LastErr = err

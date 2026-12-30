@@ -182,7 +182,7 @@ func TestCheckpointEvictionEmitsRPCNoticeAndAudit(t *testing.T) {
 }
 
 func TestCompactedEventManual(t *testing.T) {
-	d, _, _, _ := startTestDriver(t, "auto", []fakeStep{{kind: "text", text: "hello world"}})
+	d, _, _, _ := startTestDriver(t, "auto", []fakeStep{{kind: "text", text: "hello world"}, {kind: "text", text: "<summary>hello world</summary>"}})
 	d.send(map[string]any{"id": "p1", "type": "prompt", "message": "Say hello"})
 	d.waitFor("response", 5*time.Second)
 	d.waitFor("agent_settled", 5*time.Second)
@@ -214,7 +214,7 @@ func TestCompactedEventManual(t *testing.T) {
 		t.Fatalf("post-compact history = %d messages, want 3", len(msgs))
 	}
 	only, _ := msgs[1].(map[string]any)
-	if only["role"] != "user" || !strings.Contains(fmt.Sprintf("%v", only["content"]), "Previous conversation summary:") {
+	if only["role"] != "user" || !strings.Contains(fmt.Sprintf("%v", only["content"]), "<CONTEXT_SUMMARY>") {
 		t.Fatalf("post-compact message = %v", only)
 	}
 	d.quit(t)
@@ -244,7 +244,7 @@ func TestCompactedEventAuto(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	a, runner, _ := setupTestApp(t, "auto", []fakeStep{{kind: "text", text: "hello world"}}, tinyWindow)
+	a, runner, _ := setupTestApp(t, "auto", []fakeStep{{kind: "text", text: "<summary>brief</summary>"}, {kind: "text", text: "hello world"}}, tinyWindow)
 	a.Cfg.LastPromptTokens = 8000
 	d := startDriver(t, a, runner)
 	d.waitFor("ready", 5*time.Second)
@@ -256,4 +256,26 @@ func TestCompactedEventAuto(t *testing.T) {
 	}
 	d.waitFor("agent_settled", 5*time.Second)
 	d.quit(t)
+}
+
+// A follow-up message turns the compact request into an ordinary turn.
+func TestCompactWithMessageRunsAsTurn(t *testing.T) {
+	for _, request := range []map[string]any{
+		{"id": "c1", "type": "compact", "message": "continue"},
+		{"id": "c1", "type": "prompt", "message": "/compact continue"},
+	} {
+		d, _, _, _ := startTestDriver(t, "auto", []fakeStep{
+			{kind: "text", text: "hello world"}, {kind: "text", text: "<summary>brief</summary>"}, {kind: "text", text: "followed up"}})
+		d.send(map[string]any{"id": "p1", "type": "prompt", "message": "Say hello"})
+		d.waitFor("response", 5*time.Second)
+		d.waitFor("agent_settled", 5*time.Second)
+		d.send(request)
+		d.waitFor("response", 5*time.Second)
+		d.waitFor("compacted", 5*time.Second)
+		settled := d.waitFor("agent_settled", 5*time.Second)
+		if text, _ := settled["text"].(string); strings.TrimSpace(text) != "followed up" {
+			t.Fatalf("%v: settled = %v", request["type"], settled)
+		}
+		d.quit(t)
+	}
 }

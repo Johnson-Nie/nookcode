@@ -254,9 +254,9 @@ func TestDoCompactRunsSessionBeforeCompactHooks(t *testing.T) {
 		}
 	}
 	prompt := req.Messages[len(req.Messages)-1].Content
-	sec6 := strings.Index(prompt, "6. Next steps")
+	sec7 := strings.Index(prompt, "7. Commitments & Constraints")
 	extra := strings.Index(prompt, "[plugin keeper] Keep the plan: ship it.")
-	if sec6 < 0 || extra < 0 || !(sec6 < extra) {
+	if sec7 < 0 || extra < 0 || !(sec7 < extra) {
 		t.Fatalf("compact prompt missing or misplaced the plugin instruction:\n%s", prompt)
 	}
 	if !strings.Contains(strings.Join(printed, "\n"), "[compact]") {

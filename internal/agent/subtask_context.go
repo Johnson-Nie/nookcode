@@ -14,7 +14,7 @@ import (
 // rollback baseline, raw history and checkpoint, retain at most one answer.
 func newestSubtaskSource(history []llm.Message) int {
 	for i := len(history) - 1; i >= 0; i-- {
-		if history[i].Kind == session.SubtaskResultKind || history[i].Kind == "checkpoint" {
+		if history[i].Kind == session.SubtaskResultKind && !history[i].Retained || history[i].Kind == "checkpoint" {
 			return i
 		}
 		if session.IsTurnStart(history[i]) {

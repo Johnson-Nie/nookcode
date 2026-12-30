@@ -458,7 +458,7 @@ func (r *Runner) doCompact(ctx context.Context) {
 		return
 	}
 	if len(r.App.History) == 0 {
-		r.Print("[compact] nothing to compact.")
+		r.Print("[compact] Nothing to compact yet.")
 		return
 	}
 	r.configureCompaction(nil)
@@ -482,28 +482,35 @@ func (r *Runner) configureCompaction(compacted *bool) {
 		if r.OnCompact != nil {
 			r.OnCompact(len(history), usage.CompletionTokens)
 		}
-		if stats := r.App.Cfg.LastCompactStats; stats != nil {
-			switch stats.Mode {
-			case "prune":
-				r.Print("[compact] pruned %d tool output(s) (~%d -> ~%d tokens, %dms); original transcript saved to %s",
-					stats.PrunedOutputs, stats.BeforeTokens, stats.AfterTokens, stats.DurationMS, archive)
-			default:
-				label := stats.Mode
-				switch label {
-				case "summary_fork":
-					label = "fork"
-				case "summary_flat":
-					label = "flat"
-				case "":
-					label = "summary"
-				}
-				r.Print("[compact] summarized %d -> %d messages (~%d -> ~%d tokens, %s %d tok, %dms); original transcript saved to %s",
-					stats.BeforeMessages, stats.AfterMessages, stats.BeforeTokens, stats.AfterTokens, label, usage.CompletionTokens, stats.DurationMS, archive)
-			}
+		stats := r.App.Cfg.LastCompactStats
+		if stats == nil {
+			r.Print("[compact] Conversation compacted; original transcript saved to %s", archive)
 			return
 		}
-		r.Print("[compact] context checkpoint saved; original transcript saved to %s", archive)
+		done := fmt.Sprintf("%d steps summarized", stats.Steps)
+		mode := stats.Mode
+		switch mode {
+		case "prune":
+			done = fmt.Sprintf("%d tool output(s) pruned", stats.PrunedOutputs)
+		case "summary_fork":
+			mode = "fork"
+		case "summary_flat":
+			mode = "flat"
+		}
+		r.Print("[compact] Conversation compacted · %s · context %d → %d tokens (%s, %dms); original transcript saved to %s",
+			done, stats.BeforeTokens, stats.AfterTokens, mode, stats.DurationMS, archive)
 	}
+}
+
+func (r *Runner) printAutoCompact() {
+	if r.App == nil || r.App.Cfg == nil || r.App.Cfg.ContextLimit <= 0 {
+		return
+	}
+	note := ""
+	if _, ok := agent.AutoCompactOverride(r.App.Cfg.ContextLimit); ok {
+		note = fmt.Sprintf(" (overridden by %s=%s)", agent.AutoCompactOverrideEnv, strings.TrimSpace(os.Getenv(agent.AutoCompactOverrideEnv)))
+	}
+	r.Print("[usage] auto-compact at %d tokens%s", r.App.Cfg.AutoCompactTokens(), note)
 }
 
 func (r *Runner) compactHistory(ctx context.Context, history []llm.Message) (string, llm.Usage, error) {

@@ -31,6 +31,22 @@ type Message struct {
 	// tokens keyed by ToolCall.ID so multi-turn functionCall replay stays valid.
 	// Never sent to OpenAI or Anthropic wire endpoints.
 	GeminiThoughtSignatures map[string]string `json:"gemini_thought_signatures,omitempty"`
+
+	// Retained marks a tool batch kept verbatim across a compaction. The
+	// preceding checkpoint already holds its facts. Never sent to providers.
+	Retained bool `json:"retained,omitempty"`
+	// Compaction holds the parts of a compaction message. Never sent to providers.
+	Compaction *CompactionBody `json:"compaction,omitempty"`
+}
+
+// CompactionBody keeps what a later compaction carries forward, so it never
+// has to parse the rendered text (which includes untrusted tool output).
+type CompactionBody struct {
+	Summary string   `json:"summary,omitempty"`
+	Ledger  []string `json:"ledger,omitempty"`
+	Steps   int      `json:"steps,omitempty"` // last ledger step number
+	Files   []string `json:"files,omitempty"`
+	Skills  []string `json:"skills,omitempty"`
 }
 
 // GuidanceCursor identifies an exact continuation the harness showed to the model.
