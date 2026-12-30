@@ -54,7 +54,14 @@ func resolveDelegateProfile(profile string, writable bool) (string, error) {
 
 var errSubtaskApprovalUnavailable = errors.New("subtask approval unavailable")
 
+// subtaskBasePrompt is shared by every delegate profile. It must not name a
+// tool, because each profile offers a different set.
+const subtaskBasePrompt = "\nYou started fresh: you have not seen the parent's conversation, and the task and context are everything you get. Do only that task." +
+	"\nOnly your final answer reaches the parent. Keep interim text short and put everything the parent needs in the final answer; cite file paths and symbols instead of pasting long code." +
+	"\nStart your final answer with one status line: \"[done]\" when the task is finished and verified, \"[partial]\" when only part of it is, or \"[blocked] <reason>\" when you could not proceed."
+
 func formatSubtaskPrompt(scope string, defs []llm.ToolDef) string {
+	scope += subtaskBasePrompt
 	if len(defs) == 0 {
 		return scope + "\nNo tools are available. Answer from the supplied context."
 	}
@@ -62,7 +69,8 @@ func formatSubtaskPrompt(scope string, defs []llm.ToolDef) string {
 	for i, def := range defs {
 		names[i] = def.Function.Name
 	}
-	return scope + "\nThe available tools are " + strings.Join(names, ", ") + "."
+	return scope + "\nSteps are limited: issue independent tool calls together in one turn." +
+		"\nThe available tools are " + strings.Join(names, ", ") + "."
 }
 
 func investigationPrompt(defs []llm.ToolDef) string {
