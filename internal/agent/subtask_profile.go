@@ -94,7 +94,11 @@ func narrowAgentTools(defs []llm.ToolDef, profile string, writable bool, allowed
 	return filterToolDefs(defs, allowed), nil
 }
 
+// subtaskAnswerNote explains how the final answer reaches the parent.
+const subtaskAnswerNote = " Lead your final answer with the conclusions: the parent sees its first 4 KiB inline and reads the rest from a saved report file."
+
 func formatSubtaskPrompt(scope string, defs []llm.ToolDef) string {
+	scope += subtaskAnswerNote
 	if len(defs) == 0 {
 		return scope + "\nNo tools are available. Answer from the supplied context."
 	}
@@ -127,6 +131,19 @@ func reviewerPrompt(defs []llm.ToolDef) string {
 
 func reviewerTools(offered []llm.ToolDef) []llm.ToolDef {
 	return filterToolDefs(offered, reviewerToolNames)
+}
+
+// subtaskPromptFor renders the profile's instructions for the final tool set,
+// so the prompt names exactly the tools the child is offered.
+func subtaskPromptFor(profile string, writable bool, defs []llm.ToolDef) string {
+	switch {
+	case writable || profile == delegateProfileCoder:
+		return writableSubtaskPrompt(defs)
+	case profile == delegateProfileReviewer:
+		return reviewerPrompt(defs)
+	default:
+		return investigationPrompt(defs)
+	}
 }
 
 func subtaskToolsAndPrompt(profile string, writable bool, offered []llm.ToolDef) ([]llm.ToolDef, string, int) {

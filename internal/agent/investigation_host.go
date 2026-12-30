@@ -33,6 +33,7 @@ type investigationHost struct {
 	expired       atomic.Bool
 	invID         string
 	member        string // team member name the child runs as, if any
+	messages      int    // message_parent calls served for this run
 	steer         <-chan string
 }
 
@@ -315,7 +316,19 @@ func (h *investigationHost) handle(ctx context.Context, req investigationRequest
 			h.pending = ""
 		}
 	case "team_send", "team_mailbox":
-		r.Text, err = h.parent.handleMemberTeam(h.member, req.Kind, req.Team)
+		r.Text, err = h.parent.handleMemberTeam(h.member, h.invID, req.Kind, req.Team)
+	case "parent_message":
+		switch {
+		case req.Team == nil:
+			err = errors.New("missing message")
+		case h.messages >= maxChildMessagesPerRun:
+			err = fmt.Errorf("message limit (%d) reached for this run; put the rest in your final answer", maxChildMessagesPerRun)
+		default:
+			if err = h.parent.queueChildMessage(h.invID, h.member, req.Team.Body); err == nil {
+				h.messages++
+				r.Text = `{"delivered":true}`
+			}
+		}
 	case "usage":
 		if req.Trace == nil || h.pending == "" || req.Trace.ID != h.pending {
 			return r, errors.New("usage does not match investigation dispatch")

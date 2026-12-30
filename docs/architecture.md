@@ -21,6 +21,7 @@ internal/agent/               // agent loop, task runner, compaction, approvals,
   approval.go, approval_review.go, doomloop.go, breaker.go, active_deadline.go  // safety & loop guards
   subtask.go, subtask_context.go, background_subtask.go, worktree.go  // delegation & worktree snapshots
   subtask_profile.go, subtask_control.go  // delegate profiles/limits/agent types & the subtask list/steer/cancel tool
+  child_messages.go           // message_parent relay queue, report files for long child answers
   investigation_{host,http,model,worker}.go  // isolated child-model delegation relay
   team.go, team_monitor.go    // opt-in team task board, mailbox relay & deterministic deadlock/orphan checks
   prompts/                    // embedded lightweight system prompt (system.md)

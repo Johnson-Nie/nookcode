@@ -100,6 +100,7 @@ type delegation struct {
 	inv          llm.ToolInvocation
 	ctx          context.Context
 	wt           *worktreeHandle
+	reusedWT     bool // wt was kept by the child this run continues
 	keepWorktree bool
 	taskID       string
 	taskPrev     *session.TeamTask // task before StartTeamTask; restored if the run does not complete it
@@ -157,6 +158,7 @@ func (c *Config) delegate(ctx context.Context, inv llm.ToolInvocation, argsJSON 
 		Writable     bool   `json:"writable"`
 		KeepWorktree bool   `json:"keep_worktree"`
 		Resume       string `json:"resume"`
+		Continue     string `json:"continue"`
 		TaskID       string `json:"task_id"`
 		Member       string `json:"member"`
 		Agent        string `json:"agent"`
@@ -211,17 +213,29 @@ func (c *Config) delegate(ctx context.Context, inv llm.ToolInvocation, argsJSON 
 	}
 	// Validate everything that does not hold a reservation before claiming a
 	// team task or creating a worktree.
+	resumeRef, continueRef := strings.TrimSpace(args.Resume), strings.TrimSpace(args.Continue)
+	if resumeRef != "" && continueRef != "" {
+		return res, nil, false, nil, errors.New("pass either resume or continue, not both")
+	}
+	if continueRef != "" && strings.TrimSpace(args.TaskID) != "" {
+		return res, nil, false, nil, errors.New("continue cannot be combined with task_id; re-delegate the team task instead")
+	}
 	var history []llm.Message
-	if ref := strings.TrimSpace(args.Resume); ref != "" {
-		prior, err := c.Session.LoadSubtaskHistory(ref)
+	priorRef, verb := resumeRef, "resume"
+	if continueRef != "" {
+		priorRef, verb = continueRef, "continue"
+	}
+	if priorRef != "" {
+		prior, err := c.Session.LoadSubtaskHistory(priorRef)
 		if err != nil {
-			return res, nil, false, nil, fmt.Errorf("resume subtask: %w", err)
+			return res, nil, false, nil, fmt.Errorf("%s subtask: %w", verb, err)
 		}
-		if c.activeSubtasks.runningTranscript(ref) {
-			return res, nil, false, nil, fmt.Errorf("resume subtask: %s is still running; wait for its result first", ref)
+		if c.activeSubtasks.runningTranscript(priorRef) {
+			return res, nil, false, nil, fmt.Errorf("%s subtask: %s is still running; wait for its result first", verb, priorRef)
 		}
 		history = append(history, prior...)
 	}
+	continueID := subtaskRefID(continueRef)
 	choice, resolveErr := c.resolveInvestigationModel(requestedModel)
 	unavailable := resolveErr != nil || choice.reason != ""
 	pluginHooks, hooksErr := c.investigationPluginHooks()
@@ -252,13 +266,17 @@ func (c *Config) delegate(ctx context.Context, inv llm.ToolInvocation, argsJSON 
 		}
 	}
 	var wt *worktreeHandle
+	reusedWT := false
 	var claimedPrev *session.TeamTask
 	cleanupOnEarlyExit := true
 	defer func() {
 		if !cleanupOnEarlyExit {
 			return
 		}
-		if wt != nil {
+		if wt != nil && reusedWT {
+			wt.keep = true // a continued child's kept work survives a failed launch
+			c.keptWorktrees.register(wt)
+		} else if wt != nil {
 			wt.keep = false
 			wt.cleanup()
 		}
@@ -285,10 +303,17 @@ func (c *Config) delegate(ctx context.Context, inv llm.ToolInvocation, argsJSON 
 	}
 	// Create the worktree only once the investigation can actually run.
 	if args.Writable && !unavailable && hooksErr == nil {
-		var err error
-		wt, err = createWorktree(ctx, c.Exec.Root, args.KeepWorktree || taskID != "")
-		if err != nil {
-			return res, nil, false, nil, err
+		if continueID != "" {
+			if wt, reusedWT = c.keptWorktrees.takeOwnedBy(continueID); reusedWT {
+				wt.keep = args.KeepWorktree
+			}
+		}
+		if wt == nil {
+			var err error
+			wt, err = createWorktree(ctx, c.Exec.Root, args.KeepWorktree || taskID != "")
+			if err != nil {
+				return res, nil, false, nil, err
+			}
 		}
 	}
 	store, err := c.Session.NewSubtask()
@@ -297,8 +322,11 @@ func (c *Config) delegate(ctx context.Context, inv llm.ToolInvocation, argsJSON 
 		return res, nil, false, err, err
 	}
 	history = append(history, llm.Message{Role: "user", Kind: "task", Content: args.Task})
-	if ref := strings.TrimSpace(args.Resume); ref != "" {
-		history = append(history, resumeNotice(ref))
+	switch {
+	case resumeRef != "":
+		history = append(history, resumeNotice(resumeRef))
+	case continueRef != "":
+		history = append(history, continueNotice(args.Writable, reusedWT))
 	}
 	if args.Context != "" {
 		history = append(history, llm.Message{Role: "user", Kind: "subtask_context", Content: args.Context})
@@ -317,11 +345,16 @@ func (c *Config) delegate(ctx context.Context, inv llm.ToolInvocation, argsJSON 
 		// Both require team mode, which was checked above.
 		spec.Member, spec.TaskID = member, taskID
 	}
+	if spec != nil && continueID != "" {
+		// A follow-up keeps the earlier child's prompt cache lineage.
+		spec.CacheID = continueID
+		spec.Client = c.Client.CloneWithCacheKey(subtaskCacheKey(c.Client.PromptCacheKey, continueID))
+	}
 	model := c
 	if spec != nil {
 		model = applyInvestigation(spec, c, choice)
 	}
-	d := &delegation{parent: c, store: store, ctx: ctx, inv: inv, spec: spec, specErr: specErr, model: model, wt: wt, keepWorktree: args.KeepWorktree, taskID: taskID, taskPrev: claimedPrev, member: member, profile: profile}
+	d := &delegation{parent: c, store: store, ctx: ctx, inv: inv, spec: spec, specErr: specErr, model: model, wt: wt, reusedWT: reusedWT, keepWorktree: args.KeepWorktree, taskID: taskID, taskPrev: claimedPrev, member: member, profile: profile}
 	if args.Background {
 		cleanupOnEarlyExit = false
 		report := session.SubtaskResult{Status: "running", InvocationID: inv.ID, Transcript: store.Path}
@@ -405,6 +438,9 @@ func (d *delegation) run() subtaskCompletion {
 	cancelErr := d.parent.activeSubtasks.finish(inv.ID)
 	report := result.Report
 	report.InvocationID, report.Transcript = inv.ID, d.store.Path
+	if result.FullAnswer != "" && d.parent.Exec != nil {
+		report.ReportFile = saveSubtaskReport(d.parent.Exec.OutputDir, d.store.ID, result.FullAnswer)
+	}
 	switch {
 	case report.Reason == "forced_stop", report.Reason == "approval_detached":
 	case host.expired.Load():
@@ -445,6 +481,7 @@ func (d *delegation) run() subtaskCompletion {
 			d.wt.savePatch(context.Background(), d.parent.Exec.OutputDir)
 		}
 		if d.wt.keep && d.parent != nil {
+			d.wt.owner = d.store.ID
 			d.parent.keptWorktrees.register(d.wt)
 		}
 		report.Result, report.Truncated = withWorktreeSummary()
@@ -498,7 +535,10 @@ func (d *delegation) releaseTeamTask(completed bool) {
 // abandon releases everything a prepared background delegation holds when the
 // parent cannot commit its launch acknowledgement.
 func (d *delegation) abandon() {
-	if d.wt != nil {
+	if d.wt != nil && d.reusedWT && d.parent != nil {
+		d.wt.keep = true
+		d.parent.keptWorktrees.register(d.wt)
+	} else if d.wt != nil {
 		d.wt.keep = false
 		d.wt.cleanup()
 	}
