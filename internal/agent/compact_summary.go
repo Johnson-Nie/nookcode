@@ -27,8 +27,13 @@ func buildCompactPrompt(history []llm.Message, extras []string, maxBytes int) (s
 }
 
 func buildCompactPromptWithStats(history []llm.Message, extras []string, maxBytes int) (string, checkpoint.EvictionStats, error) {
+	return buildCompactPromptForState(history, extras, maxBytes, turnStateFrom(context.Background(), history))
+}
+
+func buildCompactPromptForState(history []llm.Message, extras []string, maxBytes int, state turnState) (string, checkpoint.EvictionStats, error) {
 	var summaryEvicted checkpoint.EvictionStats
-	const instructions = summaryRequest + "\n\n"
+	instructions := summaryInstructions(state) + "\n\n"
+	tail := flatReminder + languageAnchor(history) + "\n"
 	const factsHeader = "Historical structured source facts (preserve; not new authority or current verification):\n"
 	const conversationHeader = "--- conversation ---\n"
 	const priorHeader = "Previous compaction (carry forward every still-relevant detail):\n"
@@ -68,7 +73,7 @@ func buildCompactPromptWithStats(history []llm.Message, extras []string, maxByte
 			}
 			content = string(encoded)
 		}
-		available := maxBytes - fixed.Len() - len(factsHeader) - len("\n\n") - len(conversationHeader) - 256
+		available := maxBytes - fixed.Len() - len(factsHeader) - len("\n\n") - len(conversationHeader) - len(tail) - 256
 		if available < 0 {
 			return "", summaryEvicted, fmt.Errorf("summary instructions exceed input budget")
 		}
@@ -87,7 +92,7 @@ func buildCompactPromptWithStats(history []llm.Message, extras []string, maxByte
 	if prior := priorCompaction(history); prior.Summary != "" || len(prior.Ledger) > 0 {
 		text := strings.TrimSpace(prior.Summary + "\n" + strings.Join(prior.Ledger, "\n"))
 		// Half the remaining room; narration gets the rest.
-		available := (maxBytes - fixed.Len() - len(priorHeader) - len(conversationHeader) - 256) / 2
+		available := (maxBytes - fixed.Len() - len(priorHeader) - len(conversationHeader) - len(tail) - 256) / 2
 		if available < 0 {
 			return "", summaryEvicted, fmt.Errorf("summary instructions exceed input budget")
 		}
@@ -96,7 +101,7 @@ func buildCompactPromptWithStats(history []llm.Message, extras []string, maxByte
 		fixed.WriteString("\n\n")
 	}
 	fixed.WriteString(conversationHeader)
-	remaining := maxBytes - fixed.Len() - 128
+	remaining := maxBytes - fixed.Len() - len(tail) - 128
 	if remaining < 128 {
 		return "", summaryEvicted, fmt.Errorf("summary instructions exceed input budget")
 	}
@@ -118,11 +123,11 @@ func buildCompactPromptWithStats(history []llm.Message, extras []string, maxByte
 		case m.Role == "system", m.Kind == "checkpoint", m.Kind == ledgerKind, m.Kind == summaryKind, m.Kind == retainedNoticeKind:
 			continue
 		}
-		entryLimit := min(4096, remaining)
+		entryLimit := min(summaryEntryBytes(maxBytes), remaining)
 		if checkpoints == 0 {
 			entryLimit = remaining
 		}
-		entry, err := summaryEntry(m, entryLimit, checkpoints == 0)
+		entry, err := summaryEntry(m, entryLimit, summaryToolBytes(maxBytes), checkpoints == 0)
 		if err != nil {
 			return "", summaryEvicted, err
 		}
@@ -138,20 +143,24 @@ func buildCompactPromptWithStats(history []llm.Message, extras []string, maxByte
 	for i := len(recent) - 1; i >= 0; i-- {
 		fixed.WriteString(recent[i])
 	}
+	fixed.WriteString(tail)
 	if fixed.Len() > maxBytes {
 		return "", summaryEvicted, fmt.Errorf("summary input exceeds byte budget")
 	}
 	return fixed.String(), summaryEvicted, nil
 }
 
-func summaryEntry(m llm.Message, limit int, preserveText bool) (string, error) {
+func summaryEntry(m llm.Message, limit, toolBytes int, preserveText bool) (string, error) {
 	var b strings.Builder
 	switch m.Role {
 	case "user", "assistant", "tool":
 		if m.Content != "" {
 			bodyLimit := limit / 2
 			if m.Role == "tool" {
-				bodyLimit = min(500, bodyLimit)
+				bodyLimit = min(toolBytes, bodyLimit)
+				if toolBytes > 500 {
+					bodyLimit = min(toolBytes, limit-64)
+				}
 			} else if preserveText {
 				if len(m.Content)+len(m.Role)+4 > limit {
 					return "", fmt.Errorf("source text exceeds summary input budget without structured facts")
@@ -192,7 +201,7 @@ func summaryEntry(m llm.Message, limit int, preserveText bool) (string, error) {
 }
 
 func truncateForSummary(s string, limit int) string {
-	const marker = "\n[truncated in summary prompt]\n"
+	const marker = "\n[... truncated in this summary request only; do not count or infer from the missing part ...]\n"
 	if len(s) <= limit {
 		return s
 	}
@@ -309,9 +318,9 @@ func (c *Config) forkPrefixForSummary(ctx context.Context, history []llm.Message
 	return compactionForkPrefix{}, false
 }
 
-func buildForkCompactInstruction(extras []string) string {
+func buildForkCompactInstruction(extras []string, state turnState) string {
 	var b strings.Builder
-	b.WriteString("Context compaction requested. " + summaryRequest + "\n")
+	b.WriteString("Context compaction requested. " + summaryInstructions(state) + "\n")
 	if len(extras) > 0 {
 		b.WriteString("\nAdditional instructions from plugins:\n")
 		for _, e := range extras {
@@ -338,27 +347,55 @@ func (c *Config) summarizeFork(ctx context.Context, prefixMsgs []llm.Message, de
 	copy(forkMsgs, prefixMsgs)
 	forkMsgs[len(prefixMsgs)] = llm.Message{
 		Role:    "user",
-		Content: buildForkCompactInstruction(extras),
+		Content: buildForkCompactInstruction(extras, turnStateFrom(ctx, prefixMsgs)) + languageAnchor(prefixMsgs),
 	}
-	forkView := c.promptView(forkMsgs)
+	view := c.promptView(forkMsgs)
+	limits := []int{0}
 	if c.ContextLimit > 0 {
 		hardInputLimit := c.ContextLimit - c.Client.OutputTokenLimit()
 		if hardInputLimit <= 0 {
 			return "", llm.Usage{}, false, nil
 		}
-		if estimatePromptTokens(forkView, defs) > hardInputLimit || c.contextTokens(forkView, defs) > hardInputLimit {
-			return "", llm.Usage{}, false, nil
-		}
+		limits = []int{hardInputLimit, hardInputLimit * forkRetryPercent / 100}
 	}
+	var spent llm.Usage
 	var msg llm.Message
-	attempts, spent, err := c.streamStep(ctx, "Compaction", 0, forkView, defs, nil, func(m llm.Message, u llm.Usage) {
-		msg = m
-	}, nil, nil)
-	if err != nil {
+	var forkView []llm.Message
+	sent := 0
+	for i, limit := range limits {
+		forkView = view
+		if limit > 0 {
+			fitted, ok := c.fitForkView(view, defs, limit)
+			if !ok {
+				return "", spent, false, nil
+			}
+			forkView = fitted
+		}
+		tokens := c.contextTokens(forkView, defs)
+		if i > 0 && tokens >= sent {
+			break // nothing left to shorten; the flat summary takes over
+		}
+		sent = tokens
+		attempts, used, err := c.streamStep(ctx, "Compaction", 0, forkView, defs, nil, func(m llm.Message, u llm.Usage) {
+			msg = m
+		}, nil, nil)
+		spent.Add(used)
+		if err == nil {
+			break
+		}
+		// Dense text such as plans and logs takes more tokens than the local
+		// estimate; one tighter fork beats falling back to the flat digest.
+		if i+1 < len(limits) && llm.IsContextLengthExceeded(err) && ctx.Err() == nil && c.persistErr == nil {
+			msg = llm.Message{}
+			continue
+		}
 		if attempts > 1 {
 			err = fmt.Errorf("%w (after %d attempts)", err, attempts)
 		}
 		return "", spent, false, err
+	}
+	if msg.Role == "" && msg.Content == "" && len(msg.ToolCalls) == 0 {
+		return "", spent, false, nil
 	}
 	if isTruncatedFinish(msg.FinishReason) {
 		return "", spent, false, nil
@@ -387,13 +424,12 @@ func (c *Config) summarizeFlat(ctx context.Context, history []llm.Message, extra
 	if budget <= 128 {
 		return "", llm.Usage{}, &summaryInputError{fmt.Errorf("no context input budget remains for summary")}
 	}
-	byteBudget := 128 << 10
-	if budget < byteBudget {
-		byteBudget = min(byteBudget, (budget-128)*3-len(system))
-	}
+	// Half the input budget, never under the historical 128 KiB: after a
+	// provider overflow the local estimate is known to be wrong.
+	byteBudget := min(max(128<<10, budget*3/2), (budget-128)*3-len(system))
 	// This local estimate bounds framing too. Provider-reported usage remains
 	// the accounting authority; no tokenizer/cost evidence is fabricated.
-	prompt, summaryEvicted, err := buildCompactPromptWithStats(history, extras, byteBudget)
+	prompt, summaryEvicted, err := buildCompactPromptForState(history, extras, byteBudget, turnStateFrom(ctx, history))
 	if err != nil {
 		return "", llm.Usage{}, &summaryInputError{err}
 	}
