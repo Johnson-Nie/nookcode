@@ -26,6 +26,7 @@ type compactionPlan struct {
 	files, skills   []string
 	archiveName     string
 	keepTask        bool
+	turn            turnState
 	reason          string
 	beforeTokens    int
 	beforeParts     *CompactBreakdown
@@ -79,6 +80,14 @@ func (c *Config) planCompaction(msgs []llm.Message, keepTask bool) (*compactionP
 		p.baseline = &baseline
 	}
 	p.prior = priorCompaction(p.history)
+	switch {
+	case conversationSettled(p.history):
+		p.turn = turnSettled
+	case !keepTask:
+		// Only manual compaction drops the task marker, and it never runs
+		// inside a turn: the last turn stopped or failed before replying.
+		p.turn = turnStopped
+	}
 	steps := session.RepairToolBatches(WithoutHistoricalGuidance(p.history))
 	if c.ContextLimit > 0 {
 		p.retain = retainRecent(steps, c.contextBudget())
@@ -98,7 +107,7 @@ func (p *compactionPlan) archivePath() string {
 }
 
 func (p *compactionPlan) view() compactionView {
-	view := compactionView{archive: p.archivePath(), jobs: p.state.Jobs}
+	view := compactionView{archive: p.archivePath(), jobs: p.state.Jobs, turn: p.turn}
 	if p.task != nil {
 		view.objective = p.task.Content
 	}
@@ -202,7 +211,7 @@ func (c *Config) compactWithModel(ctx context.Context, p *compactionPlan, prepar
 		}
 	}
 	summaryHistory = append(summaryHistory, *p.facts)
-	summaryCtx := ctx
+	summaryCtx := context.WithValue(ctx, turnStateKey{}, p.turn)
 	if prepare == nil || !prepare.skipFork {
 		livePrefix := make([]llm.Message, 0, len(p.history)+max(1, len(p.system)))
 		if len(p.system) > 0 {
@@ -216,7 +225,7 @@ func (c *Config) compactWithModel(ctx context.Context, p *compactionPlan, prepar
 				livePrefix = g.restoreHistory(livePrefix)
 			}
 		}
-		summaryCtx = withCompactionForkPrefix(ctx, livePrefix, c.Tools)
+		summaryCtx = withCompactionForkPrefix(summaryCtx, livePrefix, c.Tools)
 	}
 	var summary string
 	var usage llm.Usage
@@ -236,6 +245,9 @@ func (c *Config) compactWithModel(ctx context.Context, p *compactionPlan, prepar
 	if strings.TrimSpace(summary) == "" {
 		return nil, usage, fmt.Errorf("compaction returned an empty summary")
 	}
+	summary, _ = keepSourcedCommitments(summary, sourcesForCommitments(p.history, p.state))
+	summary, extra := c.matchSummaryLanguage(ctx, summary, p.history)
+	usage.Add(extra)
 	mode := c.lastSummaryMode
 	if mode == "" {
 		mode = "summary"

@@ -725,8 +725,9 @@ func TestSummarizeSummaryBudgetEvictionReportsStats(t *testing.T) {
 
 	var events []Event
 	cfg := &Config{
-		Session:      store,
-		ContextLimit: 500000,
+		Session: store,
+		// Small enough that the flat summary input keeps its 128 KiB floor.
+		ContextLimit: 100000,
 		Client:       &llm.Client{BaseURL: srv.URL, Model: "mock", APIKey: "test", MaxTokens: 500},
 		OnEvent:      func(e Event) { events = append(events, e) },
 	}
