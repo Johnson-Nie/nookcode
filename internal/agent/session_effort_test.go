@@ -12,9 +12,9 @@ import (
 	"nook/internal/llm"
 )
 
-// captureEfforts serves chat completions and records the reasoning_effort of
-// each request (nil when the field is absent).
-func captureEfforts(t *testing.T, reply string) (*httptest.Server, func() []any) {
+// captureEfforts serves chat completions with replies in order (the last one
+// repeats) and records the reasoning_effort of each request (nil when absent).
+func captureEfforts(t *testing.T, replies ...string) (*httptest.Server, func() []any) {
 	t.Helper()
 	var mu sync.Mutex
 	var efforts []any
@@ -22,6 +22,7 @@ func captureEfforts(t *testing.T, reply string) (*httptest.Server, func() []any)
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		mu.Lock()
+		reply := replies[min(len(efforts), len(replies)-1)]
 		efforts = append(efforts, body["reasoning_effort"])
 		mu.Unlock()
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -106,5 +107,25 @@ func TestCompactionSummaryEffortFollowsSession(t *testing.T) {
 				t.Fatalf("Summarize changed effort state: client %q, session %q", cfg.Client.Effort, cfg.SessionEffort())
 			}
 		})
+	}
+}
+
+func TestFlatSummaryTagRetryKeepsLowEffort(t *testing.T) {
+	// The first draft has no summary tags, so requireSummaryTags asks again.
+	srv, efforts := captureEfforts(t, "draft without tags", "<summary>brief</summary>")
+	cfg := &Config{
+		Client:       &llm.Client{BaseURL: srv.URL, APIKey: "test", Model: "m", Effort: "medium", MaxTokens: 4096},
+		ContextLimit: 128000,
+	}
+	cfg.SetSessionEffort("high")
+	summary, _, err := cfg.Summarize(context.Background(), []llm.Message{{Role: "user", Kind: "task", Content: "work"}}, nil)
+	if err != nil || summary != "brief" {
+		t.Fatalf("Summarize = %q, %v", summary, err)
+	}
+	if cfg.lastSummaryMode != "summary_flat" {
+		t.Fatalf("summary mode = %q, want summary_flat", cfg.lastSummaryMode)
+	}
+	if got, want := efforts(), []any{"low", "low"}; fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("draft and retry reasoning_effort = %v, want %v despite session effort high", got, want)
 	}
 }

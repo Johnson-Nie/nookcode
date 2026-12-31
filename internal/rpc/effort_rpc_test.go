@@ -168,6 +168,18 @@ func TestSetEffortAppliesFromTheNextTurn(t *testing.T) {
 		t.Fatalf("reasoning_effort per request = %v, want %v (the running turn keeps its effort)", got, want)
 	}
 	wantEffortFields(t, "get_state", d.query(t, "s1", "get_state", nil), "high", "high", "low")
+
+	// "" clears the override: the reply and the next turn use the model's effort.
+	d.send(map[string]any{"id": "e2", "type": "set_effort", "effort": ""})
+	reply, _ = replyFor(d, "e2")
+	wantEffortFields(t, "set_effort \"\"", replyData(t, reply), "low", "", "low")
+	d.send(map[string]any{"id": "p3", "type": "prompt", "message": "once more"})
+	replyData(t, d.waitForResponse("p3", 5*time.Second))
+	d.waitFor("agent_settled", 10*time.Second)
+	if got := <-llm.efforts; got != "low" {
+		t.Fatalf("reasoning_effort after clearing the override = %v, want the model's low", got)
+	}
+	wantEffortFields(t, "get_state after clearing", d.query(t, "s2", "get_state", nil), "low", "", "low")
 	d.quit(t)
 }
 
@@ -202,6 +214,7 @@ func TestSetModelEffortAndModelList(t *testing.T) {
 		want string
 	}{
 		{map[string]any{"type": "set_effort"}, `set_effort needs {"effort"`},
+		{map[string]any{"type": "set_effort", "effort": nil}, `set_effort needs {"effort"`},
 		{map[string]any{"type": "set_effort", "effort": "ultra"}, `use low, medium or high, or "" for the model default`},
 		{map[string]any{"type": "set_model", "model": "plain", "effort": "high"}, `model "plain" does not take a reasoning effort`},
 	} {
