@@ -108,7 +108,7 @@ func TestManualCompactAfterStoppedTurn(t *testing.T) {
 			body = m.Content
 		}
 	}
-	if !strings.Contains(body, stoppedInstruction) || strings.Contains(body, continueInstruction) || !strings.Contains(body, rereadInstruction) {
+	if !strings.Contains(body, stoppedInstruction) || strings.Contains(body, continueInstruction) || !strings.Contains(body, rereadInstruction) || !strings.Contains(body, recordInstruction) {
 		t.Fatalf("stopped turn body:\n%s", body)
 	}
 	if turnStateFrom(seen, history) != turnStopped {

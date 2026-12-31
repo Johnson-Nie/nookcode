@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"nook/internal/llm"
-	"nook/internal/session"
 	"nook/internal/textutil"
 )
 
@@ -85,20 +84,18 @@ const flatReminder = "\n--- end of conversation ---\nReminder: record only what 
 // languageAnchor quotes the latest user request so the summary follows its
 // language; an abstract "the user's language" rule alone was ignored.
 func languageAnchor(msgs []llm.Message) string {
-	for _, m := range slices.Backward(msgs) {
-		if !session.IsTurnStart(m) {
-			continue
-		}
-		text := strings.Join(strings.Fields(m.Content), " ")
-		if text == "" {
-			continue
-		}
-		if len(text) > languageAnchorBytes {
-			text = textutil.Prefix(text, languageAnchorBytes) + "…"
-		}
-		return "\n\nWrite the summary in the same language and script as this latest user message: «" + text + "»"
+	if text := latestRequestText(msgs); text != "" {
+		return "\n\nWrite the summary in the same language and script as this latest user message: «" + requestQuote(text) + "»"
 	}
 	return ""
+}
+
+// requestQuote bounds a quoted user request on a rune boundary.
+func requestQuote(text string) string {
+	if len(text) > languageAnchorBytes {
+		return textutil.Prefix(text, languageAnchorBytes) + "…"
+	}
+	return text
 }
 
 // conversationSettled reports whether the newest real message is a final

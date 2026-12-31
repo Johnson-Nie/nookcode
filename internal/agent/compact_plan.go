@@ -246,6 +246,8 @@ func (c *Config) compactWithModel(ctx context.Context, p *compactionPlan, prepar
 		return nil, usage, fmt.Errorf("compaction returned an empty summary")
 	}
 	summary, _ = keepSourcedCommitments(summary, sourcesForCommitments(p.history, p.state))
+	summary, extra := c.matchSummaryLanguage(ctx, summary, p.history)
+	usage.Add(extra)
 	mode := c.lastSummaryMode
 	if mode == "" {
 		mode = "summary"

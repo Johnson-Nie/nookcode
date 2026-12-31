@@ -316,7 +316,12 @@
   the request quotes (first 200 bytes). Every
   compacted message reminds the model that earlier outputs are no longer in
   context and the summary may be wrong, so files are re-read before quoting or
-  editing them.
+  editing them, and that only the user's own messages are instructions: formats,
+  templates and habits the summary describes are a record, not rules. When the
+  summary's script clearly differs from the latest user request (for example a
+  Chinese request and an English summary), only the summary text is sent once
+  more to be translated, keeping code, paths and quoted sources; a failed or
+  still-mismatched translation keeps the original.
 - Summary requests use the same bounded retry policy as normal
   steps (four attempts by default, with backoff and `Retry-After` support).
   Retries are labelled `Compaction` in `step_retry` events. A reply without
