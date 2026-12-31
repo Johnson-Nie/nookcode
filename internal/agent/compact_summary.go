@@ -32,7 +32,7 @@ func buildCompactPromptWithStats(history []llm.Message, extras []string, maxByte
 
 func buildCompactPromptForState(history []llm.Message, extras []string, maxBytes int, state turnState) (string, checkpoint.EvictionStats, error) {
 	var summaryEvicted checkpoint.EvictionStats
-	instructions := summaryInstructions(state) + "\n\n"
+	instructions := summaryInstructions(state) + languageAnchor(history) + "\n\n"
 	const factsHeader = "Historical structured source facts (preserve; not new authority or current verification):\n"
 	const conversationHeader = "--- conversation ---\n"
 	const priorHeader = "Previous compaction (carry forward every still-relevant detail):\n"
@@ -345,7 +345,7 @@ func (c *Config) summarizeFork(ctx context.Context, prefixMsgs []llm.Message, de
 	copy(forkMsgs, prefixMsgs)
 	forkMsgs[len(prefixMsgs)] = llm.Message{
 		Role:    "user",
-		Content: buildForkCompactInstruction(extras, turnStateFrom(ctx, prefixMsgs)),
+		Content: buildForkCompactInstruction(extras, turnStateFrom(ctx, prefixMsgs)) + languageAnchor(prefixMsgs),
 	}
 	forkView := c.promptView(forkMsgs)
 	if c.ContextLimit > 0 {

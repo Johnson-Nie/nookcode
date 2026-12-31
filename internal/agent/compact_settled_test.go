@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"nook/internal/checkpoint"
 	"nook/internal/llm"
@@ -129,5 +130,34 @@ func TestManualCompactAfterStoppedTurn(t *testing.T) {
 	}
 	if plan.turn != turnActive || !strings.Contains(renderCompaction(summaryKind, plan.view(), llm.CompactionBody{Summary: "s"}).Content, continueInstruction) {
 		t.Fatal("in-turn compaction lost its continue instruction")
+	}
+}
+
+func TestSummaryRequestAnchorsLanguageAndScope(t *testing.T) {
+	long := "K8s 升級批次 20：檢查\nnamespace `worker`" + strings.Repeat("的滾動更新", 60)
+	history := []llm.Message{
+		{Role: "user", Kind: "task", Content: "old english task"},
+		{Role: "assistant", Content: "ok"},
+		{Role: "user", Kind: "task", Content: long},
+		{Role: "assistant", Content: "done"},
+	}
+	anchor := languageAnchor(history)
+	if !strings.Contains(anchor, "«K8s 升級批次 20：檢查 namespace `worker`") || strings.Contains(anchor, "old english") ||
+		!strings.HasSuffix(anchor, "…»") || !utf8.ValidString(anchor) || len(anchor) > languageAnchorBytes+200 {
+		t.Fatalf("anchor = %q", anchor)
+	}
+	if languageAnchor([]llm.Message{{Role: "user", Kind: "checkpoint", Content: "{}"}}) != "" {
+		t.Fatal("anchor without a user request")
+	}
+	prompt := testCompactPrompt(t, history, nil)
+	fork := buildForkCompactInstruction(nil, turnSettled) + languageAnchor(history)
+	for _, want := range []string{
+		"same language and script as this latest user message", "never restate a request to match the work",
+		"(not seen in tool output)", "only skills loaded with load_skill", "not the assistant's own earlier recommendations",
+		"do not predict what the user will ask next",
+	} {
+		if !strings.Contains(prompt, want) || !strings.Contains(fork, want) {
+			t.Errorf("summary requests lack %q", want)
+		}
 	}
 }

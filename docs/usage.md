@@ -305,7 +305,11 @@
   after a turn that stopped or failed without a final reply says that turn was
   stopped and must not be resumed unless the user asks. Summaries record only
   what the conversation contains, say when they saw only part of a shortened
-  output instead of guessing the rest, and use the user's language. Every
+  output instead of guessing the rest, mark requested parts that were not done
+  instead of restating the request to match the work, flag assistant
+  conclusions that the tool output does not support, list only skills loaded
+  with `load_skill`, and follow the language of the latest user request, which
+  the request quotes (first 200 bytes). Every
   compacted message reminds the model that earlier outputs are no longer in
   context and the summary may be wrong, so files are re-read before quoting or
   editing them.

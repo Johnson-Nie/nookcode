@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"nook/internal/llm"
+	"nook/internal/session"
+	"nook/internal/textutil"
 )
 
 const maxSummaryRetries = 4
@@ -41,13 +43,15 @@ func turnStateFrom(ctx context.Context, msgs []llm.Message) turnState {
 
 const summaryRules = ` Your summary must be structured, concise, and actionable. Optimize for enabling immediate resumption with zero redundant work. Preserve exact file paths, symbols, commands and verification/error status, and never claim unverified completion. Do NOT call any tools; reply with plain text only.
 
-Record only what the conversation contains: the user's requests, the actions taken, tool results, and what the assistant stated. Facts copied from tool output, such as what a file defines, are fine. Do not add analysis, findings, suspected bugs or recommendations the assistant never stated, and do not invent totals, plans or deadlines the user did not give.
+Record only what the conversation contains: the user's requests, the actions taken, tool results, and what the assistant stated. Facts copied from tool output, such as what a file defines, are fine. Do not add analysis, findings, suspected bugs or recommendations the assistant never stated, do not invent totals, plans or deadlines the user did not give, and do not predict what the user will ask next.
+
+Compare each user request with what was actually done. Mark every requested part that was not done as not done and list it under Next Steps; never restate a request to match the work. When an assistant conclusion has no support in the tool output it relied on, add "(not seen in tool output)" after it.
 
 Some tool results may be shortened or omitted in this request (marked as shortened, truncated or omitted). Do not guess what the missing parts contained; state that only part was seen, and point to re-reading the source when it matters.
 
 Write the summary in the language the user writes in, keeping code, paths and identifiers verbatim. Do not discuss the choice of language.
 
-Context compaction replaces earlier SKILL.md reads. Include under Active Context a **Retained Skills** list naming the skills still needed.
+Context compaction replaces earlier SKILL.md reads. Include under Active Context a **Retained Skills** list naming only skills loaded with load_skill that are still needed, or "none".
 
 Use exactly these seven sections:
 1. Task Overview — core request, success criteria, deliverables; target IDs, URLs and recipients; scope boundaries; clarified ambiguities
@@ -56,7 +60,7 @@ Use exactly these seven sections:
 4. Errors & Fixes — every error and how it was fixed; abandoned approaches and why
 5. Active Context — external resources, sessions, environment and multi-agent context; intermediate results and assumptions; dependencies; Retained Skills
 6. Next Steps — exhaustively: remaining steps, files, verification, cleanup and blockers
-7. Commitments & Constraints — standing rules, roles and format requirements; promises; user preferences; boundaries
+7. Commitments & Constraints — rules, roles, formats, preferences and boundaries the user set, and promises the assistant made; not the assistant's own earlier recommendations
 
 Be concise but complete - err on the side of including concrete details needed to prevent duplicate work, omitted plan steps, repeated mistakes, or broken promises.
 Wrap your response in <summary></summary> tags.`
@@ -70,6 +74,27 @@ func summaryInstructions(state turnState) string {
 		return summaryOpenStopped + summaryRules
 	}
 	return summaryOpenActive + summaryRules
+}
+
+const languageAnchorBytes = 200
+
+// languageAnchor quotes the latest user request so the summary follows its
+// language; an abstract "the user's language" rule alone was ignored.
+func languageAnchor(msgs []llm.Message) string {
+	for _, m := range slices.Backward(msgs) {
+		if !session.IsTurnStart(m) {
+			continue
+		}
+		text := strings.Join(strings.Fields(m.Content), " ")
+		if text == "" {
+			continue
+		}
+		if len(text) > languageAnchorBytes {
+			text = textutil.Prefix(text, languageAnchorBytes) + "…"
+		}
+		return "\n\nWrite the summary in the same language and script as this latest user message: «" + text + "»"
+	}
+	return ""
 }
 
 // conversationSettled reports whether the newest real message is a final
