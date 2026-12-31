@@ -301,8 +301,14 @@
   `/compact`) keeps that reply after the retained batches, unless it alone
   exceeds the retention budget, in which case nothing is retained. The summary
   request and the compacted message then say the latest request was already
-  answered instead of asking the model to continue it. Summaries record only
-  what the conversation contains and use the user's language.
+  answered instead of asking the model to continue it. A manual compaction
+  after a turn that stopped or failed without a final reply says that turn was
+  stopped and must not be resumed unless the user asks. Summaries record only
+  what the conversation contains, say when they saw only part of a shortened
+  output instead of guessing the rest, and use the user's language. Every
+  compacted message reminds the model that earlier outputs are no longer in
+  context and the summary may be wrong, so files are re-read before quoting or
+  editing them.
 - Summary requests use the same bounded retry policy as normal
   steps (four attempts by default, with backoff and `Retry-After` support).
   Retries are labelled `Compaction` in `step_retry` events. A reply without

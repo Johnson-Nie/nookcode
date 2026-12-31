@@ -13,11 +13,37 @@ const maxSummaryRetries = 4
 const (
 	summaryOpenActive  = "You have been working on the task described above but have not yet completed it. Write a continuation summary that will allow you (or another instance of yourself) to resume work efficiently in a future context window where the full conversation history will NOT be available - only this summary."
 	summaryOpenSettled = "Your last reply above answered the user's latest request, and the conversation is waiting for the user's next message. Write a summary that will allow you (or another instance of yourself) to continue this conversation in a future context window where the full conversation history will NOT be available - only this summary. Record the latest request as answered; do not plan to redo it."
+	summaryOpenStopped = "The latest turn above ended without a final reply: it was stopped by the user or failed, and the conversation is waiting for the user's next message. Write a summary that will allow you (or another instance of yourself) to continue this conversation in a future context window where the full conversation history will NOT be available - only this summary. Record that turn as stopped, with the state it reached; do not plan to resume it unless the user asks."
 )
+
+// turnState is where compaction falls relative to the turns it compacts.
+type turnState int
+
+const (
+	turnActive  turnState = iota // inside a running turn
+	turnSettled                  // between turns; the last one ended with a final reply
+	turnStopped                  // between turns; the last one ended without one
+)
+
+type turnStateKey struct{}
+
+// turnStateFrom returns the state recorded for this compaction, or derives
+// it from msgs when the summary is requested outside the compaction path.
+func turnStateFrom(ctx context.Context, msgs []llm.Message) turnState {
+	if state, ok := ctx.Value(turnStateKey{}).(turnState); ok {
+		return state
+	}
+	if conversationSettled(msgs) {
+		return turnSettled
+	}
+	return turnActive
+}
 
 const summaryRules = ` Your summary must be structured, concise, and actionable. Optimize for enabling immediate resumption with zero redundant work. Preserve exact file paths, symbols, commands and verification/error status, and never claim unverified completion. Do NOT call any tools; reply with plain text only.
 
 Record only what the conversation contains: the user's requests, the actions taken, tool results, and what the assistant stated. Facts copied from tool output, such as what a file defines, are fine. Do not add analysis, findings, suspected bugs or recommendations the assistant never stated, and do not invent totals, plans or deadlines the user did not give.
+
+Some tool results may be shortened or omitted in this request (marked as shortened, truncated or omitted). Do not guess what the missing parts contained; state that only part was seen, and point to re-reading the source when it matters.
 
 Write the summary in the language the user writes in, keeping code, paths and identifiers verbatim. Do not discuss the choice of language.
 
@@ -35,10 +61,13 @@ Use exactly these seven sections:
 Be concise but complete - err on the side of including concrete details needed to prevent duplicate work, omitted plan steps, repeated mistakes, or broken promises.
 Wrap your response in <summary></summary> tags.`
 
-// summaryInstructions frames the request by whether the last turn finished.
-func summaryInstructions(settled bool) string {
-	if settled {
+// summaryInstructions frames the request by where compaction falls.
+func summaryInstructions(state turnState) string {
+	switch state {
+	case turnSettled:
 		return summaryOpenSettled + summaryRules
+	case turnStopped:
+		return summaryOpenStopped + summaryRules
 	}
 	return summaryOpenActive + summaryRules
 }

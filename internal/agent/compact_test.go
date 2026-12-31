@@ -836,7 +836,7 @@ func TestForkCompactionFailsFastOnAuthAndExhaustedServerErrors(t *testing.T) {
 }
 
 func TestForkAndFlatCompactionShareUnifiedSevenSections(t *testing.T) {
-	instr := buildForkCompactInstruction([]string{"[plugin] keep todos"}, false)
+	instr := buildForkCompactInstruction([]string{"[plugin] keep todos"}, turnActive)
 	for _, section := range []string{
 		"1. Task Overview", "2. Progress", "3. Technical Context & Decisions",
 		"4. Errors & Fixes", "5. Active Context", "6. Next Steps", "7. Commitments & Constraints",

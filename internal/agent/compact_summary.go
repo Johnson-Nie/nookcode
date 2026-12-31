@@ -27,8 +27,12 @@ func buildCompactPrompt(history []llm.Message, extras []string, maxBytes int) (s
 }
 
 func buildCompactPromptWithStats(history []llm.Message, extras []string, maxBytes int) (string, checkpoint.EvictionStats, error) {
+	return buildCompactPromptForState(history, extras, maxBytes, turnStateFrom(context.Background(), history))
+}
+
+func buildCompactPromptForState(history []llm.Message, extras []string, maxBytes int, state turnState) (string, checkpoint.EvictionStats, error) {
 	var summaryEvicted checkpoint.EvictionStats
-	instructions := summaryInstructions(conversationSettled(history)) + "\n\n"
+	instructions := summaryInstructions(state) + "\n\n"
 	const factsHeader = "Historical structured source facts (preserve; not new authority or current verification):\n"
 	const conversationHeader = "--- conversation ---\n"
 	const priorHeader = "Previous compaction (carry forward every still-relevant detail):\n"
@@ -312,9 +316,9 @@ func (c *Config) forkPrefixForSummary(ctx context.Context, history []llm.Message
 	return compactionForkPrefix{}, false
 }
 
-func buildForkCompactInstruction(extras []string, settled bool) string {
+func buildForkCompactInstruction(extras []string, state turnState) string {
 	var b strings.Builder
-	b.WriteString("Context compaction requested. " + summaryInstructions(settled) + "\n")
+	b.WriteString("Context compaction requested. " + summaryInstructions(state) + "\n")
 	if len(extras) > 0 {
 		b.WriteString("\nAdditional instructions from plugins:\n")
 		for _, e := range extras {
@@ -341,7 +345,7 @@ func (c *Config) summarizeFork(ctx context.Context, prefixMsgs []llm.Message, de
 	copy(forkMsgs, prefixMsgs)
 	forkMsgs[len(prefixMsgs)] = llm.Message{
 		Role:    "user",
-		Content: buildForkCompactInstruction(extras, conversationSettled(prefixMsgs)),
+		Content: buildForkCompactInstruction(extras, turnStateFrom(ctx, prefixMsgs)),
 	}
 	forkView := c.promptView(forkMsgs)
 	if c.ContextLimit > 0 {
@@ -397,7 +401,7 @@ func (c *Config) summarizeFlat(ctx context.Context, history []llm.Message, extra
 	byteBudget := min(max(128<<10, budget*3/2), (budget-128)*3-len(system))
 	// This local estimate bounds framing too. Provider-reported usage remains
 	// the accounting authority; no tokenizer/cost evidence is fabricated.
-	prompt, summaryEvicted, err := buildCompactPromptWithStats(history, extras, byteBudget)
+	prompt, summaryEvicted, err := buildCompactPromptForState(history, extras, byteBudget, turnStateFrom(ctx, history))
 	if err != nil {
 		return "", llm.Usage{}, &summaryInputError{err}
 	}

@@ -24,6 +24,8 @@ const (
 	retainedSkillsResume = "**Retained Skills (on resume):** Context compaction replaced earlier SKILL.md reads, so their instructions are no longer in context. Do not re-read every retained skill unless the next step needs it; load it with load_skill then."
 	continueInstruction  = "Please continue the task you were working on."
 	settledInstruction   = "The latest request above was already answered. Do not redo it; respond to the user's next message."
+	stoppedInstruction   = "The latest turn above was stopped before it finished. Do not resume it unless the user asks; respond to the user's next message."
+	rereadInstruction    = "Tool outputs and file contents from before this point are no longer in context, and this summary may be incomplete or wrong. Re-read a file or re-run a read-only command before quoting exact content or editing it."
 )
 
 // priorCompaction returns what the latest compaction message carries forward.
@@ -99,7 +101,7 @@ func touchedFilesAndSkills(history []llm.Message, prior llm.CompactionBody) (fil
 type compactionView struct {
 	objective, archive string
 	jobs               []checkpoint.Job
-	settled            bool // compaction runs between turns
+	turn               turnState
 }
 
 // renderCompaction writes a compaction message. body.Ledger selects the
@@ -146,9 +148,13 @@ func renderCompaction(kind string, view compactionView, body llm.CompactionBody)
 	if len(body.Skills) > 0 {
 		b.WriteString("\n" + retainedSkillsResume + "\n")
 	}
-	if view.settled {
+	b.WriteString("\n" + rereadInstruction + "\n")
+	switch view.turn {
+	case turnSettled:
 		b.WriteString("\n" + settledInstruction)
-	} else {
+	case turnStopped:
+		b.WriteString("\n" + stoppedInstruction)
+	default:
 		b.WriteString("\n" + continueInstruction)
 	}
 	saved := body

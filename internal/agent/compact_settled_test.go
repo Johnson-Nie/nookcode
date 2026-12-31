@@ -83,7 +83,51 @@ func TestManualCompactBetweenTurns(t *testing.T) {
 			t.Errorf("summary request lacks %q", rule)
 		}
 	}
-	if fork := buildForkCompactInstruction(nil, false); !strings.Contains(fork, summaryOpenActive) {
+	if fork := buildForkCompactInstruction(nil, turnActive); !strings.Contains(fork, summaryOpenActive) {
 		t.Fatal("mid-turn fork request lost its framing")
+	}
+}
+
+func TestManualCompactAfterStoppedTurn(t *testing.T) {
+	var seen context.Context
+	var history []llm.Message
+	cfg := &Config{ContextLimit: 100000, CompactHistory: func(ctx context.Context, h []llm.Message) (string, llm.Usage, error) {
+		seen, history = ctx, h
+		return "brief", llm.Usage{}, nil
+	}}
+	// A turn stopped mid-way leaves tool results without a final reply.
+	stopped := appendFixtureBatch([]llm.Message{{Role: "user", Kind: "task", Content: "migrate"}}, 0, 100)
+	out, _, err := cfg.Compact(context.Background(), stopped)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body string
+	for _, m := range out {
+		if m.Kind == summaryKind {
+			body = m.Content
+		}
+	}
+	if !strings.Contains(body, stoppedInstruction) || strings.Contains(body, continueInstruction) || !strings.Contains(body, rereadInstruction) {
+		t.Fatalf("stopped turn body:\n%s", body)
+	}
+	if turnStateFrom(seen, history) != turnStopped {
+		t.Fatal("summary request not told the turn was stopped")
+	}
+	prompt, _, err := buildCompactPromptForState(history, nil, 128<<10, turnStateFrom(seen, history))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{summaryOpenStopped, "Do not guess what the missing parts contained"} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("summary request lacks %q", want)
+		}
+	}
+	// Automatic compaction inside a turn still asks to continue.
+	plan, err := cfg.planCompaction(stopped, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.turn != turnActive || !strings.Contains(renderCompaction(summaryKind, plan.view(), llm.CompactionBody{Summary: "s"}).Content, continueInstruction) {
+		t.Fatal("in-turn compaction lost its continue instruction")
 	}
 }
