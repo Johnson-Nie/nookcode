@@ -307,7 +307,9 @@
   what the conversation contains, say when they saw only part of a shortened
   output instead of guessing the rest, mark requested parts that were not done
   instead of restating the request to match the work, flag assistant
-  conclusions that the tool output does not support, list only skills loaded
+  conclusions that the tool output does not support (without supplying their
+  own correction or interpreting codes the output does not explain), cite the
+  source message of every commitment and drop those without one, list only skills loaded
   with `load_skill`, and follow the language of the latest user request, which
   the request quotes (first 200 bytes). Every
   compacted message reminds the model that earlier outputs are no longer in

@@ -153,8 +153,9 @@ func TestSummaryRequestAnchorsLanguageAndScope(t *testing.T) {
 	fork := buildForkCompactInstruction(nil, turnSettled) + languageAnchor(history)
 	for _, want := range []string{
 		"same language and script as this latest user message", "never restate a request to match the work",
-		"(not seen in tool output)", "only skills loaded with load_skill", "not the assistant's own earlier recommendations",
-		"do not predict what the user will ask next",
+		"(not seen in tool output)", "only skills loaded with load_skill", "short verbatim quote",
+		"do not predict what the user will ask next", "Only flag it: do not supply a corrected conclusion",
+		"do not interpret codes or states", "omit any item without one", "habits, templates and earlier recommendations",
 	} {
 		if !strings.Contains(prompt, want) || !strings.Contains(fork, want) {
 			t.Errorf("summary requests lack %q", want)

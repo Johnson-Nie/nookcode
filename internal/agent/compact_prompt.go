@@ -45,7 +45,7 @@ const summaryRules = ` Your summary must be structured, concise, and actionable.
 
 Record only what the conversation contains: the user's requests, the actions taken, tool results, and what the assistant stated. Facts copied from tool output, such as what a file defines, are fine. Do not add analysis, findings, suspected bugs or recommendations the assistant never stated, do not invent totals, plans or deadlines the user did not give, and do not predict what the user will ask next.
 
-Compare each user request with what was actually done. Mark every requested part that was not done as not done and list it under Next Steps; never restate a request to match the work. When an assistant conclusion has no support in the tool output it relied on, add "(not seen in tool output)" after it.
+Compare each user request with what was actually done. Mark every requested part that was not done as not done and list it under Next Steps; never restate a request to match the work. When an assistant conclusion has no support in the tool output it relied on, add "(not seen in tool output)" after it. Only flag it: do not supply a corrected conclusion or explanation of your own, and do not interpret codes or states (exit codes, status names, error classes) beyond what the output itself says.
 
 Some tool results may be shortened or omitted in this request (marked as shortened, truncated or omitted). Do not guess what the missing parts contained; state that only part was seen, and point to re-reading the source when it matters.
 
@@ -60,7 +60,7 @@ Use exactly these seven sections:
 4. Errors & Fixes — every error and how it was fixed; abandoned approaches and why
 5. Active Context — external resources, sessions, environment and multi-agent context; intermediate results and assumptions; dependencies; Retained Skills
 6. Next Steps — exhaustively: remaining steps, files, verification, cleanup and blockers
-7. Commitments & Constraints — rules, roles, formats, preferences and boundaries the user set, and promises the assistant made; not the assistant's own earlier recommendations
+7. Commitments & Constraints — rules, roles, formats, preferences and boundaries the user set, and promises the assistant made. End each item with its source as a short verbatim quote, such as (user: "reply in Chinese") or (assistant promised: "I will rerun the tests"); omit any item without one. The assistant's own habits, templates and earlier recommendations are not commitments
 
 Be concise but complete - err on the side of including concrete details needed to prevent duplicate work, omitted plan steps, repeated mistakes, or broken promises.
 Wrap your response in <summary></summary> tags.`
