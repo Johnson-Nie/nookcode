@@ -247,7 +247,7 @@ func (c *Client) streamResponses(ctx context.Context, messages []Message, tools 
 		Model: c.Model, Instructions: instructions, Input: input,
 		Tools: rtools, Stream: true, Store: false,
 		MaxOutputTokens:      maxOutputTokensPtr(c.MaxTokens),
-		Reasoning:            reasoningForEffort(c.Effort),
+		Reasoning:            reasoningForEffort(c.effortFor(ctx)),
 		PromptCacheKey:       c.PromptCacheKey,
 		PromptCacheRetention: c.PromptCacheRetention,
 	})

@@ -402,7 +402,7 @@ func (c *Client) streamGemini(ctx context.Context, messages []Message, tools []T
 		SystemInstruction: sys,
 		Contents:          contents,
 		Tools:             toGeminiTools(tools),
-		GenerationConfig:  buildGeminiGenerationConfig(c.MaxTokens, c.Effort, c.SamplingParams),
+		GenerationConfig:  buildGeminiGenerationConfig(c.MaxTokens, c.effortFor(ctx), c.SamplingParams),
 	}
 	body, err := json.Marshal(req)
 	if err != nil {

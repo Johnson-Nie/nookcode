@@ -54,7 +54,7 @@ type Client struct {
 	// reasoning_effort, responses as reasoning.effort, anthropic as
 	// a thinking budget derived from MaxTokens (see
 	// effortThinkingBudget). A model that does not reason ignores
-	// it.
+	// it. A context from WithEffort overrides it for one request.
 	Thinking string // empty selects a format from the model ID; enabled/adaptive override it
 	Effort   string
 	// Timeout is the total per-request cap (http.Client.Timeout):

@@ -73,8 +73,8 @@ func (c *Client) streamChat(ctx context.Context, messages []Message, tools []Too
 	if c.MaxTokens > 0 {
 		req.MaxTokens = &c.MaxTokens
 	}
-	if c.Effort != "" {
-		req.ReasoningEffort = c.Effort
+	if effort := c.effortFor(ctx); effort != "" {
+		req.ReasoningEffort = effort
 	}
 	resp, cancel, err := c.postStreamRequest(ctx, req)
 	if err != nil {

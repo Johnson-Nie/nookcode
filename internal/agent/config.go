@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"nook/internal/llm"
@@ -74,6 +75,7 @@ type Config struct {
 	providerRelays providerRelaySlots
 	eventMu        sync.Mutex
 	Client         *llm.Client
+	sessionEffort  atomic.Pointer[string] // see SetSessionEffort
 	// ProviderName is the Select key of the provider this client is using.
 	// Empty means the top-level shorthand from startup: delegation keeps the
 	// parent model and does not follow a provider added later. A non-empty
@@ -319,6 +321,7 @@ func (c *Config) ResetSessionState() {
 	c.sessionSync = nil
 	c.lastSummaryMode = ""
 	c.compactThrash = compactThrashState{}
+	c.sessionEffort.Store(nil)
 }
 
 // storeAppend is the session write persist uses. Tests replace it to fail one record.

@@ -141,7 +141,15 @@ func (a *App) FindModel(modelID string) (string, bool) {
 }
 
 // SwitchModel rebuilds the client for another provider/model mid-session (/model).
+// A session effort override the new model cannot take is dropped.
 func (a *App) SwitchModel(provider, model string) (provName, modelID, api string, err error) {
+	sw, err := a.SwitchModelWithEffort(provider, model, nil)
+	return sw.Provider, sw.Model, sw.API, err
+}
+
+// switchModel applies the switch. check, when set, vets the resolved model
+// after every other validation and before anything changes.
+func (a *App) switchModel(provider, model string, check func(config.Model) error) (provName, modelID, api string, err error) {
 	if a.Config == nil || a.Cfg == nil {
 		return "", "", "", fmt.Errorf("no config loaded")
 	}
@@ -196,6 +204,11 @@ func (a *App) SwitchModel(provider, model string) (provName, modelID, api string
 	imageInput := slices.Contains(mdl.Input, "image")
 	if !imageInput && len(a.PendingImages) > 0 {
 		return "", "", "", fmt.Errorf("cannot switch to text-only model %q while %d image(s) are pending", mdl.ID, len(a.PendingImages))
+	}
+	if check != nil {
+		if err := check(mdl); err != nil {
+			return "", "", "", err
+		}
 	}
 	contextLimit := resolveContextLimit(0, mdl, cfg)
 	a.Cfg.Client = buildLLMClient(provName, mdl, apiMode, baseURL, apiKey, headers, cfg, contextLimit, a.sessionID())

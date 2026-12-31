@@ -96,10 +96,10 @@ func NormalizeAPI(api string) (string, error) {
 	return "", fmt.Errorf("api %q is not supported: use chat/openai-completions, responses/openai-responses, anthropic/anthropic-messages, or gemini/google-generative-ai", api)
 }
 
-// normalizeEffort lowercases a reasoning-effort level and rejects
+// NormalizeEffort lowercases a reasoning-effort level and rejects
 // anything outside low/medium/high ("": unset, the provider
 // default).
-func normalizeEffort(effort string) (string, error) {
+func NormalizeEffort(effort string) (string, error) {
 	norm := strings.ToLower(strings.TrimSpace(effort))
 	switch norm {
 	case "", "low", "medium", "high":
@@ -163,7 +163,7 @@ func (p Provider) ResolveModel(id string) (Model, bool) {
 		if m.BaseURL == "" {
 			m.BaseURL = p.BaseURL
 		}
-		if eff, err := normalizeEffort(m.Effort); err == nil {
+		if eff, err := NormalizeEffort(m.Effort); err == nil {
 			m.Effort = eff
 		}
 		if strings.TrimSpace(m.PromptCacheRetention) == "" {

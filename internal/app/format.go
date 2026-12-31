@@ -18,6 +18,10 @@ type ResolvedModel struct {
 	ContextWindow int      `json:"context_window"`
 	MaxTokens     int      `json:"max_tokens"`
 	Input         []string `json:"input"`
+	// Reasoning and Effort are the model's config values; RPC set_effort
+	// accepts an override when either is set.
+	Reasoning bool   `json:"reasoning"`
+	Effort    string `json:"effort"`
 }
 
 type ResolvedProvider struct {
@@ -64,6 +68,7 @@ func ListResolvedModels(cfg *config.File) []ResolvedProvider {
 			if len(input) == 0 {
 				input = defaultInput
 			}
+			effort, _ := config.NormalizeEffort(e.Effort)
 			models = append(models, ResolvedModel{
 				ID:            e.ID,
 				Name:          e.Name,
@@ -71,6 +76,8 @@ func ListResolvedModels(cfg *config.File) []ResolvedProvider {
 				ContextWindow: cw,
 				MaxTokens:     mt,
 				Input:         input,
+				Reasoning:     e.Reasoning,
+				Effort:        effort,
 			})
 		}
 		if prov.Model != "" {
