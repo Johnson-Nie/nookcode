@@ -336,10 +336,13 @@
   A summary is first requested as a fork of the live conversation. When that
   request would not fit the window minus the output limit, the oldest tool
   results are cut to head and tail (2 KiB), then to placeholders, until it fits
-  90% of that limit; newer results stay whole. Only if that still fails, or
-  after a provider context overflow, is a flat summary used. Flat requests
+  90% of that limit; newer results stay whole. Dense text such as plans and
+  logs can exceed the local estimate: a fork rejected for length is shortened
+  again against 75% of the limit and retried once. Only if that still fails,
+  or after a provider context overflow, is a flat summary used. Flat requests
   reserve the configured output limit and take half the trigger budget, at
-  least 128 KiB. Optional narration uses a bounded recent suffix with explicit
+  least 128 KiB, and end with a reminder of the key rules and the quoted
+  latest user request, since their rules precede a long transcript. Optional narration uses a bounded recent suffix with explicit
   omissions and head/tail excerpts of 4 KiB per message (500 bytes per tool
   result) at 128 KiB, growing with the input to 16 KiB per message. Human
   instructions (`constraints`) are deduplicated by content and bounded when

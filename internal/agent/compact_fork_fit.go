@@ -9,10 +9,13 @@ import (
 
 const (
 	// Shrinking aims below the hard limit to absorb estimate error; a request
-	// the provider still rejects falls back to the flat summary.
+	// the provider still rejects is retried once tighter, then goes flat.
 	forkFitPercent     = 90
 	forkFitResultBytes = 2048
-	forkFitMarker      = "\n[... older tool output shortened for the summary request ...]\n"
+	// A fork rejected for length is retried once against this share of the
+	// hard input limit before the flat summary is used.
+	forkRetryPercent = 75
+	forkFitMarker    = "\n[... older tool output shortened for the summary request ...]\n"
 )
 
 // summaryEntryBytes bounds one message in a flat summary input: 4 KiB at the

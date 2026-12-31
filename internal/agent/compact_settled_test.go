@@ -150,10 +150,14 @@ func TestSummaryRequestAnchorsLanguageAndScope(t *testing.T) {
 		t.Fatal("anchor without a user request")
 	}
 	prompt := testCompactPrompt(t, history, nil)
+	// The flat request repeats its key rules and the anchor after the transcript.
+	if end := strings.Index(prompt, flatReminder); end < strings.LastIndex(prompt, "[assistant] done") || !strings.HasSuffix(strings.TrimSpace(prompt), "…»") {
+		t.Fatalf("flat request does not end with the reminder and anchor:\n%s", prompt[max(0, len(prompt)-600):])
+	}
 	fork := buildForkCompactInstruction(nil, turnSettled) + languageAnchor(history)
 	for _, want := range []string{
 		"same language and script as this latest user message", "never restate a request to match the work",
-		"(not seen in tool output)", "only skills loaded with load_skill", "short verbatim quote",
+		"(not supported by tool output)", "only skills loaded with load_skill", "short verbatim quote",
 		"do not predict what the user will ask next", "Only flag it: do not supply a corrected conclusion",
 		"do not interpret codes or states", "omit any item without one", "habits, templates and earlier recommendations",
 	} {

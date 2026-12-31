@@ -32,7 +32,8 @@ func buildCompactPromptWithStats(history []llm.Message, extras []string, maxByte
 
 func buildCompactPromptForState(history []llm.Message, extras []string, maxBytes int, state turnState) (string, checkpoint.EvictionStats, error) {
 	var summaryEvicted checkpoint.EvictionStats
-	instructions := summaryInstructions(state) + languageAnchor(history) + "\n\n"
+	instructions := summaryInstructions(state) + "\n\n"
+	tail := flatReminder + languageAnchor(history) + "\n"
 	const factsHeader = "Historical structured source facts (preserve; not new authority or current verification):\n"
 	const conversationHeader = "--- conversation ---\n"
 	const priorHeader = "Previous compaction (carry forward every still-relevant detail):\n"
@@ -72,7 +73,7 @@ func buildCompactPromptForState(history []llm.Message, extras []string, maxBytes
 			}
 			content = string(encoded)
 		}
-		available := maxBytes - fixed.Len() - len(factsHeader) - len("\n\n") - len(conversationHeader) - 256
+		available := maxBytes - fixed.Len() - len(factsHeader) - len("\n\n") - len(conversationHeader) - len(tail) - 256
 		if available < 0 {
 			return "", summaryEvicted, fmt.Errorf("summary instructions exceed input budget")
 		}
@@ -91,7 +92,7 @@ func buildCompactPromptForState(history []llm.Message, extras []string, maxBytes
 	if prior := priorCompaction(history); prior.Summary != "" || len(prior.Ledger) > 0 {
 		text := strings.TrimSpace(prior.Summary + "\n" + strings.Join(prior.Ledger, "\n"))
 		// Half the remaining room; narration gets the rest.
-		available := (maxBytes - fixed.Len() - len(priorHeader) - len(conversationHeader) - 256) / 2
+		available := (maxBytes - fixed.Len() - len(priorHeader) - len(conversationHeader) - len(tail) - 256) / 2
 		if available < 0 {
 			return "", summaryEvicted, fmt.Errorf("summary instructions exceed input budget")
 		}
@@ -100,7 +101,7 @@ func buildCompactPromptForState(history []llm.Message, extras []string, maxBytes
 		fixed.WriteString("\n\n")
 	}
 	fixed.WriteString(conversationHeader)
-	remaining := maxBytes - fixed.Len() - 128
+	remaining := maxBytes - fixed.Len() - len(tail) - 128
 	if remaining < 128 {
 		return "", summaryEvicted, fmt.Errorf("summary instructions exceed input budget")
 	}
@@ -142,6 +143,7 @@ func buildCompactPromptForState(history []llm.Message, extras []string, maxBytes
 	for i := len(recent) - 1; i >= 0; i-- {
 		fixed.WriteString(recent[i])
 	}
+	fixed.WriteString(tail)
 	if fixed.Len() > maxBytes {
 		return "", summaryEvicted, fmt.Errorf("summary input exceeds byte budget")
 	}
@@ -347,27 +349,53 @@ func (c *Config) summarizeFork(ctx context.Context, prefixMsgs []llm.Message, de
 		Role:    "user",
 		Content: buildForkCompactInstruction(extras, turnStateFrom(ctx, prefixMsgs)) + languageAnchor(prefixMsgs),
 	}
-	forkView := c.promptView(forkMsgs)
+	view := c.promptView(forkMsgs)
+	limits := []int{0}
 	if c.ContextLimit > 0 {
 		hardInputLimit := c.ContextLimit - c.Client.OutputTokenLimit()
 		if hardInputLimit <= 0 {
 			return "", llm.Usage{}, false, nil
 		}
-		fitted, ok := c.fitForkView(forkView, defs, hardInputLimit)
-		if !ok {
-			return "", llm.Usage{}, false, nil
-		}
-		forkView = fitted
+		limits = []int{hardInputLimit, hardInputLimit * forkRetryPercent / 100}
 	}
+	var spent llm.Usage
 	var msg llm.Message
-	attempts, spent, err := c.streamStep(ctx, "Compaction", 0, forkView, defs, nil, func(m llm.Message, u llm.Usage) {
-		msg = m
-	}, nil, nil)
-	if err != nil {
+	var forkView []llm.Message
+	sent := 0
+	for i, limit := range limits {
+		forkView = view
+		if limit > 0 {
+			fitted, ok := c.fitForkView(view, defs, limit)
+			if !ok {
+				return "", spent, false, nil
+			}
+			forkView = fitted
+		}
+		tokens := c.contextTokens(forkView, defs)
+		if i > 0 && tokens >= sent {
+			break // nothing left to shorten; the flat summary takes over
+		}
+		sent = tokens
+		attempts, used, err := c.streamStep(ctx, "Compaction", 0, forkView, defs, nil, func(m llm.Message, u llm.Usage) {
+			msg = m
+		}, nil, nil)
+		spent.Add(used)
+		if err == nil {
+			break
+		}
+		// Dense text such as plans and logs takes more tokens than the local
+		// estimate; one tighter fork beats falling back to the flat digest.
+		if i+1 < len(limits) && llm.IsContextLengthExceeded(err) && ctx.Err() == nil && c.persistErr == nil {
+			msg = llm.Message{}
+			continue
+		}
 		if attempts > 1 {
 			err = fmt.Errorf("%w (after %d attempts)", err, attempts)
 		}
 		return "", spent, false, err
+	}
+	if msg.Role == "" && msg.Content == "" && len(msg.ToolCalls) == 0 {
+		return "", spent, false, nil
 	}
 	if isTruncatedFinish(msg.FinishReason) {
 		return "", spent, false, nil

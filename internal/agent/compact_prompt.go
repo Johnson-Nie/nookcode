@@ -45,7 +45,7 @@ const summaryRules = ` Your summary must be structured, concise, and actionable.
 
 Record only what the conversation contains: the user's requests, the actions taken, tool results, and what the assistant stated. Facts copied from tool output, such as what a file defines, are fine. Do not add analysis, findings, suspected bugs or recommendations the assistant never stated, do not invent totals, plans or deadlines the user did not give, and do not predict what the user will ask next.
 
-Compare each user request with what was actually done. Mark every requested part that was not done as not done and list it under Next Steps; never restate a request to match the work. When an assistant conclusion has no support in the tool output it relied on, add "(not seen in tool output)" after it. Only flag it: do not supply a corrected conclusion or explanation of your own, and do not interpret codes or states (exit codes, status names, error classes) beyond what the output itself says.
+Compare each user request with what was actually done. Mark every requested part that was not done as not done and list it under Next Steps; never restate a request to match the work. When an assistant conclusion has no support in the tool output it relied on, or that output contradicts it, add "(not supported by tool output)" after it. Only flag it: do not supply a corrected conclusion or explanation of your own, and do not interpret codes or states (exit codes, status names, error classes) beyond what the output itself says.
 
 Some tool results may be shortened or omitted in this request (marked as shortened, truncated or omitted). Do not guess what the missing parts contained; state that only part was seen, and point to re-reading the source when it matters.
 
@@ -77,6 +77,10 @@ func summaryInstructions(state turnState) string {
 }
 
 const languageAnchorBytes = 200
+
+// flatReminder closes a flat summary request: its rules sit before a long
+// transcript, where a fast model loses track of them.
+const flatReminder = "\n--- end of conversation ---\nReminder: record only what the conversation above contains; mark requested parts that were not done as not done; add \"(not supported by tool output)\" after assistant conclusions the tool output does not support or contradicts, without correcting them; add no analysis of your own; use the seven sections inside <summary></summary> tags."
 
 // languageAnchor quotes the latest user request so the summary follows its
 // language; an abstract "the user's language" rule alone was ignored.
