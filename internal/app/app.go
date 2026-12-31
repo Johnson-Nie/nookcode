@@ -28,13 +28,14 @@ import (
 )
 
 type App struct {
-	WorkspaceTrusted bool
-	Cfg              *agent.Config
-	Store            *session.Store
-	History          []llm.Message
-	Skills           []skills.Skill
-	ContextLimit     int
-	Root             string
+	WorkspaceTrusted     bool
+	Cfg                  *agent.Config
+	Store                *session.Store
+	History              []llm.Message
+	Skills               []skills.Skill
+	ContextLimit         int
+	contextLimitOverride int
+	Root                 string
 	// Model is the resolved model entry: id, api, baseUrl,
 	// contextWindow, maxTokens, samplingParams, headers, input.
 	Model config.Model
@@ -210,7 +211,7 @@ func (a *App) switchModel(provider, model string, check func(config.Model) error
 			return "", "", "", err
 		}
 	}
-	contextLimit := resolveContextLimit(0, mdl, cfg)
+	contextLimit := resolveContextLimit(a.contextLimitOverride, mdl, cfg)
 	a.Cfg.Client = buildLLMClient(provName, mdl, apiMode, baseURL, apiKey, headers, cfg, contextLimit, a.sessionID())
 	if a.Cfg.Exec != nil {
 		a.Cfg.Exec.ImageInput = imageInput
@@ -237,6 +238,31 @@ func modelIDs(p config.Provider) string {
 		ids = append(ids, m.ID)
 	}
 	return strings.Join(ids, ", ")
+}
+
+// SetContextLimit overrides the context window in tokens without writing the
+// config. Zero clears the override and restores resolveContextLimit (env
+// OPENAI_CONTEXT_LIMIT, model contextWindow, config contextLimit, or
+// DefaultContextWindow). Negative values are rejected.
+func (a *App) SetContextLimit(n int) error {
+	if a.Cfg == nil {
+		return fmt.Errorf("no config loaded")
+	}
+	if n < 0 {
+		return fmt.Errorf("context_window must be >= 0 (got %d)", n)
+	}
+	a.contextLimitOverride = n
+	contextLimit := resolveContextLimit(n, a.Model, a.Config)
+	prev := a.ContextLimit
+	a.ContextLimit = contextLimit
+	a.Cfg.ContextLimit = contextLimit
+	if a.Cfg.Client != nil {
+		a.Cfg.Client.MaxTokens = resolveMaxTokens(a.Model, a.Config, contextLimit)
+	}
+	if contextLimit > prev {
+		a.Cfg.ResetCompactThrash()
+	}
+	return nil
 }
 
 // SetApprovalMode changes the approval policy safely even while a turn is running.
