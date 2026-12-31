@@ -438,6 +438,7 @@ func SetupContext(ctx context.Context, p Params) (*App, error) {
 		a.teamMode.Store(true)
 		a.allTools = append(a.allTools, tools.TeamToolDefs()...)
 	}
+	a.contextLimitOverride = p.ContextLimit
 	contextLimit := resolveContextLimit(p.ContextLimit, rp.model, cfg)
 	a.ContextLimit = contextLimit
 	a.Cfg = &agent.Config{

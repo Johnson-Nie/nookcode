@@ -307,6 +307,12 @@ func (c *Config) ClearWorktrees() {
 	c.childMsgs.drain()
 }
 
+// ResetCompactThrash clears the auto-compaction suspension guard without
+// discarding measured prompt-token history (e.g., when the context window grows).
+func (c *Config) ResetCompactThrash() {
+	c.compactThrash = compactThrashState{}
+}
+
 // ResetSessionState clears guards and token accounting owned by one session.
 func (c *Config) ResetSessionState() {
 	c.doomLoop = nil

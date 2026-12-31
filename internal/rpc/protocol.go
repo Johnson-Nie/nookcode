@@ -26,7 +26,7 @@ type Request struct {
 	// question_response, abort, clear_queue, steer_prompt, get_state, help,
 	// status, export, new_session, clear, compact, usage, jobs, skill, quit,
 	// attach_image, list_pending_images, attach_file, list_pending_files,
-	// set_model, set_effort, list_sessions, search_sessions, rename_session,
+	// set_model, set_effort, set_context_window, list_sessions, search_sessions, rename_session,
 	// resume_session, delete_session, set_tool_mode, set_approval_mode,
 	// undo, rollback, prune_artifacts, stop_job, list_plugins, list_models,
 	// list_skills, history, subtasks, cancel_subtask, steer_subtask, command.
@@ -53,6 +53,8 @@ type Request struct {
 	// Effort is the reasoning effort for set_effort (required; "" clears the
 	// session override) and set_model (optional).
 	Effort *string `json:"effort,omitempty"`
+	// ContextWindow is the token limit for set_context_window (required; 0 clears the override).
+	ContextWindow *int `json:"context_window,omitempty"`
 	// Session is the session id for resume_session, delete_session, and history.
 	Session string `json:"session,omitempty"`
 	// New is the new id for rename_session (Name holds the old one).
@@ -366,6 +368,14 @@ type stateResponse struct {
 	MaxSteps         int    `json:"max_steps"`
 	UndoTurns        int    `json:"undo_turns"`
 	effortState
+}
+
+type contextWindowResponse struct {
+	ContextWindow          int  `json:"context_window"`
+	MaxTokens              int  `json:"max_tokens"`
+	AutoCompactTokens      int  `json:"auto_compact_tokens,omitempty"`
+	ContextTokens          int  `json:"context_tokens,omitempty"`
+	ContextTokensEstimated bool `json:"context_tokens_estimated"`
 }
 
 type usageResponse struct {

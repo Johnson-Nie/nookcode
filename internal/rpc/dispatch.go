@@ -457,6 +457,25 @@ func (s *Server) execControl(ctx context.Context, req Request) (data any, refres
 			return nil, false, err
 		}
 		return s.currentEffort(), true, nil
+	case "set_context_window":
+		if req.ContextWindow == nil {
+			return nil, false, errors.New(`set_context_window needs {"context_window": N} (positive tokens, or 0 to clear the override)`)
+		}
+		if err := s.app.SetContextLimit(*req.ContextWindow); err != nil {
+			return nil, false, err
+		}
+		maxTokens := 0
+		if s.app.Cfg.Client != nil {
+			maxTokens = s.app.Cfg.Client.MaxTokens
+		}
+		contextTokens, estimated := s.app.Cfg.ContextTokens(s.app.History)
+		return contextWindowResponse{
+			ContextWindow:          s.app.ContextLimit,
+			MaxTokens:              maxTokens,
+			AutoCompactTokens:      s.app.Cfg.AutoCompactTokens(),
+			ContextTokens:          contextTokens,
+			ContextTokensEstimated: estimated,
+		}, true, nil
 	case "rename_session":
 		if req.Name == "" || req.New == "" {
 			return nil, false, fmt.Errorf(`rename_session needs {"name": old, "new": new}`)
