@@ -67,7 +67,8 @@ type Model struct {
 	BaseURL string `json:"baseUrl"`
 	// Reasoning reports whether the model supports thinking
 	// (default false). The harness already handles reasoning
-	// content generically; this is metadata for now.
+	// content generically; beyond that it only lets RPC set_effort
+	// override the effort of a model that configures none.
 	Reasoning bool `json:"reasoning"`
 	// Effort is how hard a reasoning model thinks: low, medium or
 	// high ("": the provider default). It is sent per API shape —

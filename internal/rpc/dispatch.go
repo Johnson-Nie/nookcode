@@ -121,7 +121,7 @@ func (s *Server) handleQuery(req Request) {
 			WorkspaceTrusted: st.workspaceTrusted, Queued: queued, Messages: st.messages,
 			Turns: st.turns, TotalTokens: st.sessionUsage.TotalTokens,
 			ContextWindow: st.contextWindow, MaxTokens: st.maxTokens,
-			MaxSteps: st.maxSteps, UndoTurns: undoTurns,
+			MaxSteps: st.maxSteps, UndoTurns: undoTurns, effortState: st.effort,
 		}, nil)
 	case "status":
 		status := st.status
@@ -362,6 +362,12 @@ func (s *Server) jobsList() []jobRow {
 	return list
 }
 
+// currentEffort reads the session's reasoning effort on the agent goroutine.
+func (s *Server) currentEffort() (e effortState) {
+	e.Effort, e.SessionEffort, e.ModelDefaultEffort = s.app.EffortState()
+	return e
+}
+
 func (s *Server) execControl(ctx context.Context, req Request) (data any, refresh bool, err error) {
 	switch req.Type {
 	case "prune_artifacts":
@@ -438,11 +444,19 @@ func (s *Server) execControl(ctx context.Context, req Request) (data any, refres
 			Files []textAttachmentRow `json:"files"`
 		}{Files: files}, false, nil
 	case "set_model":
-		provName, modelID, api, err := s.app.SwitchModel(req.Provider, req.Model)
+		sw, err := s.app.SwitchModelWithEffort(req.Provider, req.Model, req.Effort)
 		if err != nil {
 			return nil, false, err
 		}
-		return setModelResponse{Provider: provName, Model: modelID, API: api}, true, nil
+		return setModelResponse{Provider: sw.Provider, Model: sw.Model, API: sw.API, effortState: s.currentEffort(), EffortFallback: sw.EffortFallback}, true, nil
+	case "set_effort":
+		if req.Effort == nil {
+			return nil, false, errors.New(`set_effort needs {"effort": "low"|"medium"|"high"}, or "" for the model default`)
+		}
+		if err := s.app.SetSessionEffort(*req.Effort); err != nil {
+			return nil, false, err
+		}
+		return s.currentEffort(), true, nil
 	case "rename_session":
 		if req.Name == "" || req.New == "" {
 			return nil, false, fmt.Errorf(`rename_session needs {"name": old, "new": new}`)

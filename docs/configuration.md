@@ -110,7 +110,9 @@ of maxTokens/16, /4 or /2 (at least 1024 tokens, always below
 maxTokens — with the default maxTokens of 16384 that is 1024, 4096
 or 8192). A model that does not reason ignores it. `effort` is
 per-model, so switching models with `/model` (or RPC `set_model`)
-carries each model's own effort. `maxTokens` is sent by
+carries each model's own effort. RPC `set_effort` overrides it for the
+rest of a session without writing the config; a model takes the
+override when it has `reasoning: true` or an `effort`. `maxTokens` is sent by
 all three modes (chat: `max_tokens`, responses: `max_output_tokens`,
 anthropic: `max_tokens`). `input` declares what the model accepts
 (`["text"]`, or `["text", "image"]` for image input — see
