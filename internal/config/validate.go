@@ -264,7 +264,7 @@ func validateModel(provider string, m Model) error {
 	if m.Thinking != "" && m.Thinking != "adaptive" && m.Thinking != "enabled" {
 		return fmt.Errorf("%sthinking must be adaptive or enabled", prefix)
 	}
-	if _, err := normalizeEffort(m.Effort); err != nil {
+	if _, err := NormalizeEffort(m.Effort); err != nil {
 		return fmt.Errorf("%s%w", prefix, err)
 	}
 	if m.PromptCacheRetention != "" {

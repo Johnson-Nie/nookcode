@@ -441,13 +441,12 @@ func (c *Config) summarizeFlat(ctx context.Context, history []llm.Message, extra
 		return "", llm.Usage{}, &summaryInputError{fmt.Errorf("summary request exceeds context input budget")}
 	}
 	var msg llm.Message
-	client := c.Client
-	if client != nil && (client.Effort == "high" || client.Effort == "medium") {
-		flat := client.Clone()
-		flat.Effort = "low"
-		client = flat
+	// A flat summary is a fresh prompt with no cache to keep, so it reasons less
+	// than the session does. The fork summary keeps the session's settings.
+	if effort := c.effectiveEffort(); effort == "high" || effort == "medium" {
+		ctx = llm.WithEffort(ctx, "low")
 	}
-	attempts, spent, err := c.streamStepWithClient(ctx, client, "Compaction", 0, msgs, nil, nil, func(m llm.Message, u llm.Usage) {
+	attempts, spent, err := c.streamStep(ctx, "Compaction", 0, msgs, nil, nil, func(m llm.Message, u llm.Usage) {
 		msg = m
 	}, nil, nil)
 	if err != nil {
@@ -462,7 +461,7 @@ func (c *Config) summarizeFlat(ctx context.Context, history []llm.Message, extra
 	if strings.TrimSpace(msg.Content) == "" {
 		return "", spent, nil
 	}
-	summary, retried, err := c.requireSummaryTags(ctx, client, msgs, nil, msg.Content)
+	summary, retried, err := c.requireSummaryTags(ctx, c.Client, msgs, nil, msg.Content)
 	spent.Add(retried)
 	return summary, spent, err
 }

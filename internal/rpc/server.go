@@ -70,6 +70,7 @@ type serverState struct {
 	plugins                  *plugins.Registry
 	store                    *session.Store
 	status                   app.StatusSnapshot
+	effort                   effortState
 }
 
 // Server owns one harness process's RPC conversation.
@@ -307,7 +308,7 @@ func (s *Server) handleLine(line string) {
 			return
 		}
 		s.enqueue(req, workControl)
-	case "clear", "new_session", "skill", "quit", "attach_image", "list_pending_images", "attach_file", "list_pending_files", "set_model", "rename_session", "resume_session", "delete_session", "restore_trash", "purge_trash", "purge_expired_trash", "set_tool_mode", "set_team_mode", "undo", "rollback", "prune_artifacts", "stop_job", "export", "command", "reload_plugins":
+	case "clear", "new_session", "skill", "quit", "attach_image", "list_pending_images", "attach_file", "list_pending_files", "set_model", "set_effort", "rename_session", "resume_session", "delete_session", "restore_trash", "purge_trash", "purge_expired_trash", "set_tool_mode", "set_team_mode", "undo", "rollback", "prune_artifacts", "stop_job", "export", "command", "reload_plugins":
 		s.enqueue(req, workControl)
 	default:
 		s.respond(req, nil, fmt.Errorf("unknown request type %q", req.Type))
@@ -411,6 +412,7 @@ func (s *Server) refreshState() {
 	s.state.contextWindow, s.state.maxTokens = s.app.ContextLimit, s.app.Cfg.Client.MaxTokens
 	s.state.maxSteps = stepsLimit
 	s.state.autoCompactTokens = s.app.Cfg.AutoCompactTokens()
+	s.state.effort = s.currentEffort()
 	s.mu.Unlock()
 
 	s.turnMu.Lock()

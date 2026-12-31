@@ -33,6 +33,7 @@ func (c *Config) notePersistErr(err error) {
 }
 
 func (c *Config) requestContext(ctx context.Context, operation string, attempt int, spent *llm.Usage) context.Context {
+	ctx = c.withSessionEffort(ctx)
 	if c.worker != nil {
 		op := "Subtask " + operation
 		ctx = llm.WithRequestStart(ctx, func(tr llm.RequestTrace) error {
