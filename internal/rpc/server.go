@@ -64,6 +64,8 @@ type serverState struct {
 	model, api, mode, root   string
 	contextWindow, maxTokens int
 	autoCompactTokens        int
+	contextTokens            int
+	contextTokensEstimated   bool
 	maxSteps                 int
 	toolMode                 string
 	teamMode                 bool
@@ -394,6 +396,11 @@ func (s *Server) refreshState() {
 	if s.app.Store != nil {
 		sid = s.app.Store.ID
 	}
+	contextTokens := 0
+	contextTokensEstimated := true
+	if s.app.Cfg != nil {
+		contextTokens, contextTokensEstimated = s.app.Cfg.ContextTokens(s.app.History)
+	}
 	s.mu.Lock()
 	s.state.messages = len(s.app.History)
 	s.state.sessionID = sid
@@ -411,6 +418,8 @@ func (s *Server) refreshState() {
 	s.state.contextWindow, s.state.maxTokens = s.app.ContextLimit, s.app.Cfg.Client.MaxTokens
 	s.state.maxSteps = stepsLimit
 	s.state.autoCompactTokens = s.app.Cfg.AutoCompactTokens()
+	s.state.contextTokens = contextTokens
+	s.state.contextTokensEstimated = contextTokensEstimated
 	s.mu.Unlock()
 
 	s.turnMu.Lock()

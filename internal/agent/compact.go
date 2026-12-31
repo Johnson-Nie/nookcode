@@ -66,12 +66,33 @@ func (c *Config) contextBudget() int {
 // contextTokens combines measured usage with estimated changes since the last
 // request. It also accounts for removed content when evaluating a checkpoint.
 func (c *Config) contextTokens(view []llm.Message, defs []llm.ToolDef) int {
+	tokens, _ := c.contextTokensWithSource(view, defs)
+	return tokens
+}
+
+func (c *Config) contextTokensWithSource(view []llm.Message, defs []llm.ToolDef) (int, bool) {
 	estimated := estimatePromptTokens(view, defs)
+	if c.LastPromptTokens <= 0 {
+		return estimated, true
+	}
 	projected := c.LastPromptTokens
 	if c.lastPromptEstimate > 0 {
 		projected += estimated - c.lastPromptEstimate
 	}
-	return max(estimated, projected)
+	if projected >= estimated {
+		return projected, false
+	}
+	return estimated, true
+}
+
+// ContextTokens returns the prompt token count used for auto-compact checks
+// and whether it is a pure local byte/image estimate (true when no measured
+// LastPromptTokens baseline applies).
+func (c *Config) ContextTokens(msgs []llm.Message) (int, bool) {
+	if c == nil {
+		return 0, true
+	}
+	return c.contextTokensWithSource(c.promptView(c.requestMessagesForEstimate(msgs)), c.Tools)
 }
 
 func (c *Config) needsCompact(msgs []llm.Message) bool {

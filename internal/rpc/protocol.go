@@ -355,10 +355,12 @@ type stateResponse struct {
 }
 
 type usageResponse struct {
-	AutoCompactTokens int        `json:"auto_compact_tokens,omitempty"`
-	Session           *UsageJSON `json:"session"`
-	CurrentRun        *UsageJSON `json:"current_run"`
-	Turns             int        `json:"turns"`
+	AutoCompactTokens      int        `json:"auto_compact_tokens,omitempty"`
+	ContextTokens          int        `json:"context_tokens,omitempty"`
+	ContextTokensEstimated bool       `json:"context_tokens_estimated"`
+	Session                *UsageJSON `json:"session"`
+	CurrentRun             *UsageJSON `json:"current_run"`
+	Turns                  int        `json:"turns"`
 }
 
 type jobRow struct {
