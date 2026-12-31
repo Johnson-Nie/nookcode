@@ -71,11 +71,33 @@ func (c *Config) contextTokens(view []llm.Message, defs []llm.ToolDef) int {
 
 // projectTokens applies the measured-usage projection to a local estimate.
 func (c *Config) projectTokens(estimated int) int {
+	tokens, _ := c.projectTokensWithSource(estimated)
+	return tokens
+}
+
+func (c *Config) projectTokensWithSource(estimated int) (int, bool) {
+	if c.LastPromptTokens <= 0 {
+		return estimated, true
+	}
 	projected := c.LastPromptTokens
 	if c.lastPromptEstimate > 0 {
 		projected += estimated - c.lastPromptEstimate
 	}
-	return max(estimated, projected)
+	if projected >= estimated {
+		return projected, false
+	}
+	return estimated, true
+}
+
+// ContextTokens returns the prompt token count used for auto-compact checks
+// and whether it is a pure local byte/image estimate (true when no measured
+// LastPromptTokens baseline applies).
+func (c *Config) ContextTokens(msgs []llm.Message) (int, bool) {
+	if c == nil {
+		return 0, true
+	}
+	view := c.promptView(c.requestMessagesForEstimate(msgs))
+	return c.projectTokensWithSource(estimatePromptTokens(view, c.Tools))
 }
 
 func (c *Config) needsCompact(msgs []llm.Message) bool {

@@ -139,7 +139,8 @@ func (s *Server) handleQuery(req Request) {
 	case "usage":
 		s.respond(req, usageResponse{
 			Session: usageJSON(st.sessionUsage), CurrentRun: usageJSON(st.runUsage), Turns: st.turns,
-			AutoCompactTokens: st.autoCompactTokens,
+			AutoCompactTokens: st.autoCompactTokens, ContextTokens: st.contextTokens,
+			ContextTokensEstimated: st.contextTokensEstimated,
 		}, nil)
 	case "jobs":
 		s.respond(req, struct {

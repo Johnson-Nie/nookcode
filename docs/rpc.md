@@ -287,9 +287,14 @@ echoed in the response):
   Any `approval_request`, `continuation_request`, or `question_request`
   replayed from another connection is historical only and cannot be
   answered (`pending_approvals` is always `[]`).
-- `usage` returns lifetime `session` and `current_run` usage, plus
-  `auto_compact_tokens`, the estimated prompt size that triggers compaction,
-  and `turns`. Counts are what providers reported.
+- `usage` returns lifetime `session` and `current_run` usage (provider-reported
+  counts), `auto_compact_tokens` (the prompt size threshold that triggers
+  compaction), `context_tokens` (the prompt token count compared against
+  `auto_compact_tokens`: measured `LastPromptTokens` plus estimated delta when
+  available, otherwise the local byte/image estimate),
+  `context_tokens_estimated` (true when `context_tokens` has no measured
+  prompt-token baseline yet, e.g. before the first LLM response or after
+  compaction/reset), and `turns`.
 - `jobs` → background bash jobs (`id`, `status` [`running`, `done`, or `unknown`], `elapsed` seconds, `command`, plus `cwd`, `output_file`, `pid`, `pgid`, `adopted`, `recovery_note`, `exit_code` when known, and `error` when present).
 - `todos` → `{"todos":[{"id":"1","content":"...","status":"pending"|"in_progress"|"completed"|"cancelled"}]}`. Read-only snapshot of the current session's `todo_write` checklist (also routed from `/todo` and `/todos`; cleared on `clear` and session switches).
 - `team_status` → `{"team_mode":true|false,"health":{...}}`. Deterministic (zero-LLM) snapshot of team task counts, registered members, stalled members, orphaned members (recorded as running with no live run; the check marks them `stopped`), unattended tasks (`in_progress` with no running delegation; use `team_task` `release`), pending worktrees awaiting `accept`/`discard`, unreachable tasks (`unreachable_tasks`: pending tasks that depend, directly or transitively, on a discarded or missing task and can never start), and blocked deadlocks (also routed from `/team` and `/team status`).
