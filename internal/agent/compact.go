@@ -66,7 +66,11 @@ func (c *Config) contextBudget() int {
 // contextTokens combines measured usage with estimated changes since the last
 // request. It also accounts for removed content when evaluating a checkpoint.
 func (c *Config) contextTokens(view []llm.Message, defs []llm.ToolDef) int {
-	estimated := estimatePromptTokens(view, defs)
+	return c.projectTokens(estimatePromptTokens(view, defs))
+}
+
+// projectTokens applies the measured-usage projection to a local estimate.
+func (c *Config) projectTokens(estimated int) int {
 	projected := c.LastPromptTokens
 	if c.lastPromptEstimate > 0 {
 		projected += estimated - c.lastPromptEstimate

@@ -321,9 +321,15 @@
   the dropped turn. If the archive is missing or unsafe to read, the plain
   rollback stands and keeps only the baseline. `/compact` on a history that
   holds only checkpoints or other compaction records reports nothing to compact.
-  Summary requests have a separate 128 KiB input cap and reserve the configured
-  output limit within the context window. Optional narration uses a bounded
-  recent suffix with explicit omissions and head/tail excerpts. Human
+  A summary is first requested as a fork of the live conversation. When that
+  request would not fit the window minus the output limit, the oldest tool
+  results are cut to head and tail (2 KiB), then to placeholders, until it fits
+  90% of that limit; newer results stay whole. Only if that still fails, or
+  after a provider context overflow, is a flat summary used. Flat requests
+  reserve the configured output limit and take half the trigger budget, at
+  least 128 KiB. Optional narration uses a bounded recent suffix with explicit
+  omissions and head/tail excerpts of 4 KiB per message (500 bytes per tool
+  result) at 128 KiB, growing with the input to 16 KiB per message. Human
   instructions (`constraints`) are deduplicated by content and bounded when
   historical tasks grow large while always keeping the active task. When a
   persisted checkpoint exceeds its byte or entry budget, older optional records
@@ -333,7 +339,7 @@
   aggregate entry carrying counts, member fingerprints, and the latest excerpt
   instead of being silently dropped, and older non-active constraints are
   evicted only as a fallback. Summary input requests also evict older optional
-  records and compact older failures into the aggregate entry to fit the 128 KiB
+  records and compact older failures into the aggregate entry to fit the flat
   summary cap, but never evict `constraints`. Every eviction or failure
   compaction records counts by class in the checkpoint, writes a
   `checkpoint_eviction` entry to the session audit log (failing compaction if

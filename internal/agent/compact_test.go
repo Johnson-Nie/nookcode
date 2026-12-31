@@ -603,44 +603,51 @@ func TestForkCompactionFallsBackOnToolCallEmptyTextAndProviderError(t *testing.T
 	}
 }
 
-func TestForkCompactionSkipsForkWhenOverInputBudget(t *testing.T) {
-	var bodies []string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		b, _ := io.ReadAll(r.Body)
-		bodies = append(bodies, string(b))
-		w.Header().Set("Content-Type", "text/event-stream")
-		fmt.Fprint(w, forkCompactTextSSE("chat", "<summary>flattened summary</summary>", 100, 20))
-	}))
-	defer srv.Close()
-
-	// ContextLimit=4000, MaxTokens=1000 -> hardInputLimit=3000 tokens.
-	// A large tool output (~12,000 chars -> ~4,000 tokens) pushes the live
-	// forked request over hardInputLimit while the compacted checkpoint still fits,
-	// so Summarize must skip fork directly to buildCompactPrompt.
-	cfg := &Config{
-		Client:       &llm.Client{BaseURL: srv.URL, APIKey: "test", Model: "mock", MaxTokens: 1000},
-		System:       "Live system prompt.",
-		Tools:        []llm.ToolDef{llm.Tool("read", "Read a file.", `{"type":"object"}`)},
-		ContextLimit: 4000,
-	}
-	history := []llm.Message{
-		{Role: "user", Kind: "task", Content: "short task"},
-		{Role: "assistant", ToolCalls: []llm.ToolCall{{ID: "c1", Type: "function", Function: llm.FunctionCall{Name: "read", Arguments: `{"path":"big.txt"}`}}}},
-		{Role: "tool", ToolCallID: "c1", Content: strings.Repeat("file contents line\n", 700)},
-		{Role: "assistant", Content: "read complete"},
-	}
-	out, _, err := cfg.Compact(context.Background(), history)
-	if err != nil {
-		t.Fatalf("Compact failed: %v", err)
-	}
-	if len(bodies) != 1 {
-		t.Fatalf("calls = %d, want 1 (skipped fork directly to flattened fallback)", len(bodies))
-	}
-	if !strings.Contains(bodies[0], "compact conversation summaries") || strings.Contains(bodies[0], `"tools"`) {
-		t.Fatalf("expected direct flattened summary request, got: %s", bodies[0])
-	}
-	if len(out) == 0 {
-		t.Fatal("expected compacted output")
+func TestForkCompactionShrinksOldResultsToFitInputBudget(t *testing.T) {
+	for name, tc := range map[string]struct {
+		narration string
+		wantFork  bool
+	}{
+		// A large tool output (~13,300 bytes, ~4,400 tokens) pushes the live
+		// fork over hardInputLimit (3000 tokens); shortening it fits.
+		"shrinks tool results": {"read complete", true},
+		// Narration cannot be shortened, so the flat summary takes over.
+		"falls back to flat": {"read complete " + strings.Repeat("n", 12000), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var bodies []string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				b, _ := io.ReadAll(r.Body)
+				bodies = append(bodies, string(b))
+				w.Header().Set("Content-Type", "text/event-stream")
+				fmt.Fprint(w, forkCompactTextSSE("chat", "<summary>summary</summary>", 100, 20))
+			}))
+			defer srv.Close()
+			cfg := &Config{
+				Client:       &llm.Client{BaseURL: srv.URL, APIKey: "test", Model: "mock", MaxTokens: 1000},
+				System:       "Live system prompt.",
+				Tools:        []llm.ToolDef{llm.Tool("read", "Read a file.", `{"type":"object"}`)},
+				ContextLimit: 4000,
+			}
+			history := []llm.Message{
+				{Role: "user", Kind: "task", Content: "short task"},
+				{Role: "assistant", ToolCalls: []llm.ToolCall{{ID: "c1", Type: "function", Function: llm.FunctionCall{Name: "read", Arguments: `{"path":"big.txt"}`}}}},
+				{Role: "tool", ToolCallID: "c1", Content: strings.Repeat("file contents line\n", 700)},
+				{Role: "assistant", Content: tc.narration},
+			}
+			out, _, err := cfg.Compact(context.Background(), history)
+			if err != nil {
+				t.Fatalf("Compact failed: %v", err)
+			}
+			if len(bodies) != 1 || len(out) == 0 {
+				t.Fatalf("calls = %d, out = %d; want one summary request", len(bodies), len(out))
+			}
+			fork := strings.Contains(bodies[0], `"tools"`) && strings.Contains(bodies[0], "shortened for the summary request")
+			flat := strings.Contains(bodies[0], "compact conversation summaries")
+			if fork != tc.wantFork || flat == tc.wantFork {
+				t.Fatalf("fork=%v flat=%v, want fork=%v: %.400s", fork, flat, tc.wantFork, bodies[0])
+			}
+		})
 	}
 }
 

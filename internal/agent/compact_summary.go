@@ -118,11 +118,11 @@ func buildCompactPromptWithStats(history []llm.Message, extras []string, maxByte
 		case m.Role == "system", m.Kind == "checkpoint", m.Kind == ledgerKind, m.Kind == summaryKind, m.Kind == retainedNoticeKind:
 			continue
 		}
-		entryLimit := min(4096, remaining)
+		entryLimit := min(summaryEntryBytes(maxBytes), remaining)
 		if checkpoints == 0 {
 			entryLimit = remaining
 		}
-		entry, err := summaryEntry(m, entryLimit, checkpoints == 0)
+		entry, err := summaryEntry(m, entryLimit, summaryToolBytes(maxBytes), checkpoints == 0)
 		if err != nil {
 			return "", summaryEvicted, err
 		}
@@ -144,14 +144,17 @@ func buildCompactPromptWithStats(history []llm.Message, extras []string, maxByte
 	return fixed.String(), summaryEvicted, nil
 }
 
-func summaryEntry(m llm.Message, limit int, preserveText bool) (string, error) {
+func summaryEntry(m llm.Message, limit, toolBytes int, preserveText bool) (string, error) {
 	var b strings.Builder
 	switch m.Role {
 	case "user", "assistant", "tool":
 		if m.Content != "" {
 			bodyLimit := limit / 2
 			if m.Role == "tool" {
-				bodyLimit = min(500, bodyLimit)
+				bodyLimit = min(toolBytes, bodyLimit)
+				if toolBytes > 500 {
+					bodyLimit = min(toolBytes, limit-64)
+				}
 			} else if preserveText {
 				if len(m.Content)+len(m.Role)+4 > limit {
 					return "", fmt.Errorf("source text exceeds summary input budget without structured facts")
@@ -346,9 +349,11 @@ func (c *Config) summarizeFork(ctx context.Context, prefixMsgs []llm.Message, de
 		if hardInputLimit <= 0 {
 			return "", llm.Usage{}, false, nil
 		}
-		if estimatePromptTokens(forkView, defs) > hardInputLimit || c.contextTokens(forkView, defs) > hardInputLimit {
+		fitted, ok := c.fitForkView(forkView, defs, hardInputLimit)
+		if !ok {
 			return "", llm.Usage{}, false, nil
 		}
+		forkView = fitted
 	}
 	var msg llm.Message
 	attempts, spent, err := c.streamStep(ctx, "Compaction", 0, forkView, defs, nil, func(m llm.Message, u llm.Usage) {
@@ -387,10 +392,9 @@ func (c *Config) summarizeFlat(ctx context.Context, history []llm.Message, extra
 	if budget <= 128 {
 		return "", llm.Usage{}, &summaryInputError{fmt.Errorf("no context input budget remains for summary")}
 	}
-	byteBudget := 128 << 10
-	if budget < byteBudget {
-		byteBudget = min(byteBudget, (budget-128)*3-len(system))
-	}
+	// Half the input budget, never under the historical 128 KiB: after a
+	// provider overflow the local estimate is known to be wrong.
+	byteBudget := min(max(128<<10, budget*3/2), (budget-128)*3-len(system))
 	// This local estimate bounds framing too. Provider-reported usage remains
 	// the accounting authority; no tokenizer/cost evidence is fabricated.
 	prompt, summaryEvicted, err := buildCompactPromptWithStats(history, extras, byteBudget)
