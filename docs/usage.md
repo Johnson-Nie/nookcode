@@ -309,7 +309,9 @@
   instead of restating the request to match the work, flag assistant
   conclusions that the tool output does not support (without supplying their
   own correction or interpreting codes the output does not explain), cite the
-  source message of every commitment and drop those without one, list only skills loaded
+  source message of every commitment and drop those without one (nookcode then
+  removes every Commitments item whose quoted source does not appear in what
+  that speaker said, including the checkpoint's verbatim records), list only skills loaded
   with `load_skill`, and follow the language of the latest user request, which
   the request quotes (first 200 bytes). Every
   compacted message reminds the model that earlier outputs are no longer in
@@ -335,7 +337,9 @@
   holds only checkpoints or other compaction records reports nothing to compact.
   A summary is first requested as a fork of the live conversation. When that
   request would not fit the window minus the output limit, the oldest tool
-  results are cut to head and tail (2 KiB), then to placeholders, until it fits
+  results are cut to head and tail (2 KiB), then to placeholders that say the
+  omission exists only in the summary request and must not be inferred from,
+  until it fits
   90% of that limit; newer results stay whole. Dense text such as plans and
   logs can exceed the local estimate: a fork rejected for length is shortened
   again against 75% of the limit and retried once. Only if that still fails,

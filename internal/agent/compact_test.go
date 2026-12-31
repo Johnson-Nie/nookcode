@@ -200,7 +200,7 @@ func TestBuildCompactPromptTruncatesToolResults(t *testing.T) {
 	if strings.Contains(prompt, strings.Repeat("x", 2000)) {
 		t.Fatal("tool result was not truncated in the summary prompt")
 	}
-	if !strings.Contains(prompt, "[truncated in summary prompt]") {
+	if !strings.Contains(prompt, "truncated in this summary request only") {
 		t.Fatal("truncation marker missing")
 	}
 }
@@ -642,7 +642,7 @@ func TestForkCompactionShrinksOldResultsToFitInputBudget(t *testing.T) {
 			if len(bodies) != 1 || len(out) == 0 {
 				t.Fatalf("calls = %d, out = %d; want one summary request", len(bodies), len(out))
 			}
-			fork := strings.Contains(bodies[0], `"tools"`) && strings.Contains(bodies[0], "shortened for the summary request")
+			fork := strings.Contains(bodies[0], `"tools"`) && strings.Contains(bodies[0], "for the summary request only")
 			flat := strings.Contains(bodies[0], "compact conversation summaries")
 			if fork != tc.wantFork || flat == tc.wantFork {
 				t.Fatalf("fork=%v flat=%v, want fork=%v: %.400s", fork, flat, tc.wantFork, bodies[0])

@@ -26,7 +26,7 @@ func TestFitForkViewShrinksOldestResultsFirst(t *testing.T) {
 	if !ok || cfg.contextTokens(out, nil) > limit {
 		t.Fatalf("ok=%v tokens=%d limit=%d", ok, cfg.contextTokens(out, nil), limit)
 	}
-	if first := out[3].Content; !strings.Contains(first, "shortened for the summary request") || len(first) > forkFitResultBytes {
+	if first := out[3].Content; !strings.Contains(first, "for the summary request only") || len(first) > forkFitResultBytes {
 		t.Fatalf("oldest result not shortened: %d bytes", len(first))
 	}
 	if last := out[len(out)-2].Content; len(last) != 30000 {

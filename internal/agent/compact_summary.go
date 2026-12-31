@@ -201,7 +201,7 @@ func summaryEntry(m llm.Message, limit, toolBytes int, preserveText bool) (strin
 }
 
 func truncateForSummary(s string, limit int) string {
-	const marker = "\n[truncated in summary prompt]\n"
+	const marker = "\n[... truncated in this summary request only; do not count or infer from the missing part ...]\n"
 	if len(s) <= limit {
 		return s
 	}

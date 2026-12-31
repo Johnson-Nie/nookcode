@@ -245,6 +245,7 @@ func (c *Config) compactWithModel(ctx context.Context, p *compactionPlan, prepar
 	if strings.TrimSpace(summary) == "" {
 		return nil, usage, fmt.Errorf("compaction returned an empty summary")
 	}
+	summary, _ = keepSourcedCommitments(summary, sourcesForCommitments(p.history, p.state))
 	mode := c.lastSummaryMode
 	if mode == "" {
 		mode = "summary"

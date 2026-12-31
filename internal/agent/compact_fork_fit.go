@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"fmt"
 	"slices"
 
 	"nook/internal/llm"
@@ -15,8 +16,14 @@ const (
 	// A fork rejected for length is retried once against this share of the
 	// hard input limit before the flat summary is used.
 	forkRetryPercent = 75
-	forkFitMarker    = "\n[... older tool output shortened for the summary request ...]\n"
+	// The omission exists only in the summary request. Saying so where it
+	// happens keeps the summary from blaming the tool or guessing the rest.
+	forkOmittedPlaceholder = "[tool output omitted from this copy for the summary request only; the original was complete. Do not infer its contents.]"
 )
+
+func forkFitMarker(omitted int) string {
+	return fmt.Sprintf("\n[... %d bytes omitted from this copy for the summary request only; the original output was complete. Do not count, total or infer anything from the missing part ...]\n", omitted)
+}
 
 // summaryEntryBytes bounds one message in a flat summary input: 4 KiB at the
 // historical 128 KiB input, growing with the input up to 16 KiB.
@@ -55,10 +62,11 @@ func (c *Config) fitForkView(view []llm.Message, defs []llm.ToolDef, limit int) 
 			if m.Role != "tool" {
 				continue
 			}
-			next := prunedToolPlaceholder(*m, false)
+			next := forkOmittedPlaceholder
 			if keep > 0 {
-				room := keep - len(forkFitMarker)
-				next = textutil.Prefix(m.Content, room*3/4) + forkFitMarker + textutil.Suffix(m.Content, room-room*3/4)
+				room := keep - len(forkFitMarker(len(m.Content)))
+				head, tail := textutil.Prefix(m.Content, room*3/4), textutil.Suffix(m.Content, room-room*3/4)
+				next = head + forkFitMarker(len(m.Content)-len(head)-len(tail)) + tail
 			}
 			if len(next) < len(m.Content) {
 				bytes -= len(m.Content) - len(next)
