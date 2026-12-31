@@ -189,8 +189,9 @@ func TestCompactedEventManual(t *testing.T) {
 
 	d.send(map[string]any{"id": "c1", "type": "compact"})
 	ev := d.waitFor("compacted", 5*time.Second)
-	if ev["messages"] != float64(3) {
-		t.Fatalf("compacted messages = %v, want 3", ev["messages"])
+	// task, summary, facts and the retained final reply
+	if ev["messages"] != float64(4) {
+		t.Fatalf("compacted messages = %v, want 4", ev["messages"])
 	}
 	if ev["summary_tokens"] != float64(5) {
 		t.Fatalf("compacted summary_tokens = %v, want 5", ev["summary_tokens"])
@@ -225,8 +226,11 @@ func TestCompactedEventManual(t *testing.T) {
 	}
 	data := d.query(t, "h1", "history", nil)
 	msgs, _ := data["messages"].([]any)
-	if len(msgs) != 3 {
-		t.Fatalf("post-compact history = %d messages, want 3", len(msgs))
+	if len(msgs) != 4 {
+		t.Fatalf("post-compact history = %d messages, want 4", len(msgs))
+	}
+	if reply, _ := msgs[3].(map[string]any); reply["role"] != "assistant" || strings.TrimSpace(fmt.Sprint(reply["content"])) != "hello world" {
+		t.Fatalf("final reply not retained: %v", reply)
 	}
 	only, _ := msgs[1].(map[string]any)
 	if only["role"] != "user" || !strings.Contains(fmt.Sprintf("%v", only["content"]), "<CONTEXT_SUMMARY>") {

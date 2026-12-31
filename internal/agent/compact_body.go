@@ -23,6 +23,7 @@ const (
 	summaryPreamble      = "The following is a summary of the conversation history that has been truncated to fit within the context window:"
 	retainedSkillsResume = "**Retained Skills (on resume):** Context compaction replaced earlier SKILL.md reads, so their instructions are no longer in context. Do not re-read every retained skill unless the next step needs it; load it with load_skill then."
 	continueInstruction  = "Please continue the task you were working on."
+	settledInstruction   = "The latest request above was already answered. Do not redo it; respond to the user's next message."
 )
 
 // priorCompaction returns what the latest compaction message carries forward.
@@ -98,6 +99,7 @@ func touchedFilesAndSkills(history []llm.Message, prior llm.CompactionBody) (fil
 type compactionView struct {
 	objective, archive string
 	jobs               []checkpoint.Job
+	settled            bool // compaction runs between turns
 }
 
 // renderCompaction writes a compaction message. body.Ledger selects the
@@ -144,7 +146,11 @@ func renderCompaction(kind string, view compactionView, body llm.CompactionBody)
 	if len(body.Skills) > 0 {
 		b.WriteString("\n" + retainedSkillsResume + "\n")
 	}
-	b.WriteString("\n" + continueInstruction)
+	if view.settled {
+		b.WriteString("\n" + settledInstruction)
+	} else {
+		b.WriteString("\n" + continueInstruction)
+	}
 	saved := body
 	return llm.Message{Role: "user", Kind: kind, Content: b.String(), Compaction: &saved}
 }

@@ -10,7 +10,16 @@ import (
 
 const maxSummaryRetries = 4
 
-const summaryRequest = `You have been working on the task described above but have not yet completed it. Write a continuation summary that will allow you (or another instance of yourself) to resume work efficiently in a future context window where the full conversation history will NOT be available - only this summary. Your summary must be structured, concise, and actionable. Optimize for enabling immediate resumption with zero redundant work. Preserve exact file paths, symbols, commands and verification/error status, and never claim unverified completion. Do NOT call any tools; reply with plain text only.
+const (
+	summaryOpenActive  = "You have been working on the task described above but have not yet completed it. Write a continuation summary that will allow you (or another instance of yourself) to resume work efficiently in a future context window where the full conversation history will NOT be available - only this summary."
+	summaryOpenSettled = "Your last reply above answered the user's latest request, and the conversation is waiting for the user's next message. Write a summary that will allow you (or another instance of yourself) to continue this conversation in a future context window where the full conversation history will NOT be available - only this summary. Record the latest request as answered; do not plan to redo it."
+)
+
+const summaryRules = ` Your summary must be structured, concise, and actionable. Optimize for enabling immediate resumption with zero redundant work. Preserve exact file paths, symbols, commands and verification/error status, and never claim unverified completion. Do NOT call any tools; reply with plain text only.
+
+Record only what the conversation contains: the user's requests, the actions taken, tool results, and what the assistant stated. Facts copied from tool output, such as what a file defines, are fine. Do not add analysis, findings, suspected bugs or recommendations the assistant never stated, and do not invent totals, plans or deadlines the user did not give.
+
+Write the summary in the language the user writes in, keeping code, paths and identifiers verbatim. Do not discuss the choice of language.
 
 Context compaction replaces earlier SKILL.md reads. Include under Active Context a **Retained Skills** list naming the skills still needed.
 
@@ -25,6 +34,30 @@ Use exactly these seven sections:
 
 Be concise but complete - err on the side of including concrete details needed to prevent duplicate work, omitted plan steps, repeated mistakes, or broken promises.
 Wrap your response in <summary></summary> tags.`
+
+// summaryInstructions frames the request by whether the last turn finished.
+func summaryInstructions(settled bool) string {
+	if settled {
+		return summaryOpenSettled + summaryRules
+	}
+	return summaryOpenActive + summaryRules
+}
+
+// conversationSettled reports whether the newest real message is a final
+// assistant reply, i.e. compaction runs between turns rather than inside one.
+func conversationSettled(msgs []llm.Message) bool {
+	for _, m := range slices.Backward(msgs) {
+		switch m.Kind {
+		case "checkpoint", "turn_context", guidanceMessageKind, retainedNoticeKind:
+			continue
+		}
+		if m.Role == "system" {
+			continue
+		}
+		return m.Role == "assistant" && len(m.ToolCalls) == 0 && strings.TrimSpace(m.Content) != "" && !isTruncatedFinish(m.FinishReason)
+	}
+	return false
+}
 
 const summaryFeedback = "That response did not contain a non-empty <summary></summary> block. Reply again with the full summary wrapped in <summary></summary> tags, and no tool calls."
 

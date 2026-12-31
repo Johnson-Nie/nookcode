@@ -93,8 +93,12 @@ func TestShouldCompact(t *testing.T) {
 
 func TestSummaryCapsToolArgumentsWithoutSplittingUTF8(t *testing.T) {
 	args := strings.Repeat("中", 10000) + "END-SENTINEL"
-	prompt := testCompactPrompt(t, []llm.Message{{Role: "assistant", ToolCalls: []llm.ToolCall{{ID: "a", Function: llm.FunctionCall{Name: "write", Arguments: args}}}}}, nil)
-	if !strings.Contains(prompt, "END-SENTINEL") || len(prompt) > 2500 || !utf8.ValidString(prompt) {
+	call := func(args string) []llm.Message {
+		return []llm.Message{{Role: "assistant", ToolCalls: []llm.ToolCall{{ID: "a", Function: llm.FunctionCall{Name: "write", Arguments: args}}}}}
+	}
+	prompt := testCompactPrompt(t, call(args), nil)
+	base := testCompactPrompt(t, call(""), nil)
+	if !strings.Contains(prompt, "END-SENTINEL") || len(prompt)-len(base) > 1000 || !utf8.ValidString(prompt) {
 		t.Fatal("summary tool arguments were not safely bounded")
 	}
 }
@@ -825,7 +829,7 @@ func TestForkCompactionFailsFastOnAuthAndExhaustedServerErrors(t *testing.T) {
 }
 
 func TestForkAndFlatCompactionShareUnifiedSevenSections(t *testing.T) {
-	instr := buildForkCompactInstruction([]string{"[plugin] keep todos"})
+	instr := buildForkCompactInstruction([]string{"[plugin] keep todos"}, false)
 	for _, section := range []string{
 		"1. Task Overview", "2. Progress", "3. Technical Context & Decisions",
 		"4. Errors & Fixes", "5. Active Context", "6. Next Steps", "7. Commitments & Constraints",

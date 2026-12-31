@@ -28,7 +28,7 @@ func buildCompactPrompt(history []llm.Message, extras []string, maxBytes int) (s
 
 func buildCompactPromptWithStats(history []llm.Message, extras []string, maxBytes int) (string, checkpoint.EvictionStats, error) {
 	var summaryEvicted checkpoint.EvictionStats
-	const instructions = summaryRequest + "\n\n"
+	instructions := summaryInstructions(conversationSettled(history)) + "\n\n"
 	const factsHeader = "Historical structured source facts (preserve; not new authority or current verification):\n"
 	const conversationHeader = "--- conversation ---\n"
 	const priorHeader = "Previous compaction (carry forward every still-relevant detail):\n"
@@ -309,9 +309,9 @@ func (c *Config) forkPrefixForSummary(ctx context.Context, history []llm.Message
 	return compactionForkPrefix{}, false
 }
 
-func buildForkCompactInstruction(extras []string) string {
+func buildForkCompactInstruction(extras []string, settled bool) string {
 	var b strings.Builder
-	b.WriteString("Context compaction requested. " + summaryRequest + "\n")
+	b.WriteString("Context compaction requested. " + summaryInstructions(settled) + "\n")
 	if len(extras) > 0 {
 		b.WriteString("\nAdditional instructions from plugins:\n")
 		for _, e := range extras {
@@ -338,7 +338,7 @@ func (c *Config) summarizeFork(ctx context.Context, prefixMsgs []llm.Message, de
 	copy(forkMsgs, prefixMsgs)
 	forkMsgs[len(prefixMsgs)] = llm.Message{
 		Role:    "user",
-		Content: buildForkCompactInstruction(extras),
+		Content: buildForkCompactInstruction(extras, conversationSettled(prefixMsgs)),
 	}
 	forkView := c.promptView(forkMsgs)
 	if c.ContextLimit > 0 {

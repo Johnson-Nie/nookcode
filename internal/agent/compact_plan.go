@@ -26,6 +26,7 @@ type compactionPlan struct {
 	files, skills   []string
 	archiveName     string
 	keepTask        bool
+	settled         bool // the last turn ended with a final reply
 	reason          string
 	beforeTokens    int
 	beforeParts     *CompactBreakdown
@@ -79,6 +80,7 @@ func (c *Config) planCompaction(msgs []llm.Message, keepTask bool) (*compactionP
 		p.baseline = &baseline
 	}
 	p.prior = priorCompaction(p.history)
+	p.settled = conversationSettled(p.history)
 	steps := session.RepairToolBatches(WithoutHistoricalGuidance(p.history))
 	if c.ContextLimit > 0 {
 		p.retain = retainRecent(steps, c.contextBudget())
@@ -98,7 +100,7 @@ func (p *compactionPlan) archivePath() string {
 }
 
 func (p *compactionPlan) view() compactionView {
-	view := compactionView{archive: p.archivePath(), jobs: p.state.Jobs}
+	view := compactionView{archive: p.archivePath(), jobs: p.state.Jobs, settled: p.settled}
 	if p.task != nil {
 		view.objective = p.task.Content
 	}

@@ -297,6 +297,12 @@
   trigger budget, at least 8000 and at most 40000 estimated tokens, never more
   than 20% of the budget. The newest batch is always kept, with long results
   shortened. Overflow recovery keeps none.
+- Compaction between turns (the history ends with a final reply, as with
+  `/compact`) keeps that reply after the retained batches, unless it alone
+  exceeds the retention budget, in which case nothing is retained. The summary
+  request and the compacted message then say the latest request was already
+  answered instead of asking the model to continue it. Summaries record only
+  what the conversation contains and use the user's language.
 - Summary requests use the same bounded retry policy as normal
   steps (four attempts by default, with backoff and `Retry-After` support).
   Retries are labelled `Compaction` in `step_retry` events. A reply without

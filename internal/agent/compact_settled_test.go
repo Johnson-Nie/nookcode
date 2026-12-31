@@ -1,0 +1,89 @@
+package agent
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"nook/internal/checkpoint"
+	"nook/internal/llm"
+)
+
+func settledFixture(reply string) []llm.Message {
+	history := []llm.Message{{Role: "user", Kind: "task", Content: "batch 16"}}
+	history = appendFixtureBatch(history, 0, 2000)
+	return append(history, llm.Message{Role: "assistant", Content: reply, FinishReason: "stop"})
+}
+
+func TestRetainRecentKeepsFinalReply(t *testing.T) {
+	got := retainRecent(settledFixture("batch 16 done"), 90000)
+	if n := len(got.current); n != 3 || got.current[n-1].Content != "batch 16 done" || !got.current[n-1].Retained {
+		t.Fatalf("final reply not retained after its batch: %+v", got.current)
+	}
+	for _, m := range got.older {
+		if m.Content == "batch 16 done" {
+			t.Fatal("retained reply also left in older")
+		}
+	}
+	// A reply too large to keep must not leave its batch ending the context.
+	got = retainRecent(settledFixture(strings.Repeat("r", 30000)), 90000)
+	if len(got.current) != 0 || len(got.previous) != 0 {
+		t.Fatalf("oversized reply: retained %+v", got.current)
+	}
+}
+
+func TestConversationSettled(t *testing.T) {
+	facts, err := checkpointMessage(checkpoint.State{Version: checkpoint.Version})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		msgs []llm.Message
+		want bool
+	}{
+		"final reply":         {append(settledFixture("done"), facts), true},
+		"ends on tool result": {appendFixtureBatch([]llm.Message{{Role: "user", Kind: "task", Content: "t"}}, 0, 10), false},
+		"new task pending":    {append(settledFixture("done"), llm.Message{Role: "user", Kind: "task", Content: "next"}), false},
+		"truncated reply":     {[]llm.Message{{Role: "user", Kind: "task"}, {Role: "assistant", Content: "half", FinishReason: "length"}}, false},
+	} {
+		if got := conversationSettled(tc.msgs); got != tc.want {
+			t.Errorf("%s: got %v", name, got)
+		}
+	}
+}
+
+func TestManualCompactBetweenTurns(t *testing.T) {
+	var seen []llm.Message
+	cfg := &Config{ContextLimit: 100000, CompactHistory: func(_ context.Context, h []llm.Message) (string, llm.Usage, error) {
+		seen = h
+		return "brief", llm.Usage{}, nil
+	}}
+	out, _, err := cfg.Compact(context.Background(), settledFixture("batch 16 done"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if last := out[len(out)-1]; last.Role != "assistant" || last.Content != "batch 16 done" {
+		t.Fatalf("context must end on the final reply, got %+v", last)
+	}
+	var body string
+	for _, m := range out {
+		if m.Kind == summaryKind {
+			body = m.Content
+		}
+	}
+	if !strings.Contains(body, settledInstruction) || strings.Contains(body, continueInstruction) {
+		t.Fatalf("summary body asks to continue a finished turn:\n%s", body)
+	}
+	prompt := testCompactPrompt(t, seen, nil)
+	if !strings.Contains(prompt, summaryOpenSettled) || strings.Contains(prompt, "have not yet completed") {
+		t.Fatal("summary request does not say the turn is finished")
+	}
+	for _, rule := range []string{"language the user writes in", "never stated"} {
+		if !strings.Contains(prompt, rule) {
+			t.Errorf("summary request lacks %q", rule)
+		}
+	}
+	if fork := buildForkCompactInstruction(nil, false); !strings.Contains(fork, summaryOpenActive) {
+		t.Fatal("mid-turn fork request lost its framing")
+	}
+}
