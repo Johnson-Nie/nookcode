@@ -566,6 +566,7 @@ func (c *Config) commitCheckpointWithStats(msgs []llm.Message, usage llm.Usage, 
 		if archiveName == "" {
 			archiveName = fmt.Sprintf("%s-pre-compact-%d", c.Session.ID, time.Now().UnixNano())
 		}
+		stampCompactArchive(replacement, strings.TrimPrefix(archiveName, c.Session.ID+"-"))
 		archive, err = c.Session.ArchiveCopy(archiveName)
 		if err == nil {
 			err = c.Session.MarkCompactMessages(replacement)

@@ -47,6 +47,9 @@ type CompactionBody struct {
 	Steps   int      `json:"steps,omitempty"` // last ledger step number
 	Files   []string `json:"files,omitempty"`
 	Skills  []string `json:"skills,omitempty"`
+	// Archive names the pre-compaction transcript by its suffix after the
+	// session ID, so rollback can restore the turns this message replaced.
+	Archive string `json:"archive,omitempty"`
 }
 
 // GuidanceCursor identifies an exact continuation the harness showed to the model.

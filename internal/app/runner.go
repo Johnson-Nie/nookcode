@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	"nook/internal/agent"
 	"nook/internal/llm"
@@ -411,43 +410,6 @@ func sameMessageSlice(a, b []llm.Message) bool {
 	return len(a) == 0 || &a[0] == &b[0]
 }
 
-// Rollback drops the last n turns from the session after archiving the pre-rollback
-// transcript, then rewrites the session file to the kept prefix.
-func (r *Runner) Rollback(n int) (dropped int, archive string, err error) {
-	if n <= 0 {
-		return 0, "", fmt.Errorf("rollback needs a positive turn count, got %d", n)
-	}
-	if err := r.prepareInput(); err != nil {
-		return 0, "", err
-	}
-	if r.App == nil || r.App.Store == nil {
-		return 0, "", fmt.Errorf("no active session store")
-	}
-	kept, dropped := session.Rollback(r.App.History, n)
-	if dropped == 0 {
-		return 0, "", fmt.Errorf("nothing to roll back: no turns in this session")
-	}
-	archive, err = r.App.Store.ArchiveCopy(fmt.Sprintf("%s-pre-rollback-%d", r.App.Store.ID, time.Now().UnixNano()))
-	if err != nil {
-		return 0, "", err
-	}
-	if err := r.App.Store.Rewrite(kept); err != nil {
-		return 0, archive, err
-	}
-	r.App.History = kept
-	if r.App.Cfg != nil {
-		r.App.Cfg.ResetPromptTokenState()
-	}
-	if r.Turns > n {
-		r.Turns -= n
-	} else {
-		r.Turns = 0
-	}
-	r.LastErr = nil
-	_ = r.App.Store.Audit(tools.AuditEntry{TS: time.Now(), Kind: "rollback", Args: fmt.Sprintf("turns=%d dropped=%d", n, dropped), ExitCode: -1})
-	return dropped, archive, nil
-}
-
 // doCompact summarises history, saves the original transcript to a separate file,
 // and replaces history with the summary.
 func (r *Runner) doCompact(ctx context.Context) {
@@ -457,7 +419,7 @@ func (r *Runner) doCompact(ctx context.Context) {
 		r.Print("[error] %v", err)
 		return
 	}
-	if len(r.App.History) == 0 {
+	if !agent.HasCompactableHistory(r.App.History) {
 		r.Print("[compact] Nothing to compact yet.")
 		return
 	}

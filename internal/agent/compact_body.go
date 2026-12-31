@@ -164,3 +164,23 @@ func isCompactionScaffold(m llm.Message) bool {
 	}
 	return m.Role == "system" || session.IsTurnStart(m)
 }
+
+// stampCompactArchive records where the replaced turns are archived.
+func stampCompactArchive(msgs []llm.Message, suffix string) {
+	if !strings.HasPrefix(suffix, session.CompactArchivePrefix) {
+		return
+	}
+	for i := range msgs {
+		if m := &msgs[i]; m.Compaction != nil && (m.Kind == ledgerKind || m.Kind == summaryKind) {
+			body := *m.Compaction
+			body.Archive = suffix
+			m.Compaction = &body
+		}
+	}
+}
+
+// HasCompactableHistory reports whether history holds anything beyond
+// compaction scaffolding, such as a lone checkpoint left by a rollback.
+func HasCompactableHistory(history []llm.Message) bool {
+	return slices.ContainsFunc(history, func(m llm.Message) bool { return !isCompactionScaffold(m) })
+}

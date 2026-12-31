@@ -315,7 +315,12 @@
   invocation IDs, job observations and image/output/transcript references.
   They are historical data: permissions and current verification still use live
   policy and fresh evidence. A baseline before the latest task lets rollback
-  remove that task's facts; older compressed turns remain in transcript archives.
+  remove that task's facts. When a rollback removes a compaction message, the
+  earlier turns it replaced are restored from its pre-compaction archive (with
+  the rolled-back turns removed there too), since its summary also describes
+  the dropped turn. If the archive is missing or unsafe to read, the plain
+  rollback stands and keeps only the baseline. `/compact` on a history that
+  holds only checkpoints or other compaction records reports nothing to compact.
   Summary requests have a separate 128 KiB input cap and reserve the configured
   output limit within the context window. Optional narration uses a bounded
   recent suffix with explicit omissions and head/tail excerpts. Human
