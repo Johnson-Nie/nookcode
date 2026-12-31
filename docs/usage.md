@@ -297,6 +297,31 @@
   trigger budget, at least 8000 and at most 40000 estimated tokens, never more
   than 20% of the budget. The newest batch is always kept, with long results
   shortened. Overflow recovery keeps none.
+- Compaction between turns (the history ends with a final reply, as with
+  `/compact`) keeps that reply after the retained batches, unless it alone
+  exceeds the retention budget, in which case nothing is retained. The summary
+  request and the compacted message then say the latest request was already
+  answered instead of asking the model to continue it. A manual compaction
+  after a turn that stopped or failed without a final reply says that turn was
+  stopped and must not be resumed unless the user asks. Summaries record only
+  what the conversation contains, say when they saw only part of a shortened
+  output instead of guessing the rest, mark requested parts that were not done
+  instead of restating the request to match the work, flag assistant
+  conclusions that the tool output does not support (without supplying their
+  own correction or interpreting codes the output does not explain), cite the
+  source message of every commitment and drop those without one (nookcode then
+  removes every Commitments item whose quoted source does not appear in what
+  that speaker said, including the checkpoint's verbatim records), list only skills loaded
+  with `load_skill`, and follow the language of the latest user request, which
+  the request quotes (first 200 bytes). Every
+  compacted message reminds the model that earlier outputs are no longer in
+  context and the summary may be wrong, so files are re-read before quoting or
+  editing them, and that only the user's own messages are instructions: formats,
+  templates and habits the summary describes are a record, not rules. When the
+  summary's script clearly differs from the latest user request (for example a
+  Chinese request and an English summary), only the summary text is sent once
+  more to be translated, keeping code, paths and quoted sources; a failed or
+  still-mismatched translation keeps the original.
 - Summary requests use the same bounded retry policy as normal
   steps (four attempts by default, with backoff and `Retry-After` support).
   Retries are labelled `Compaction` in `step_retry` events. A reply without
@@ -309,10 +334,26 @@
   invocation IDs, job observations and image/output/transcript references.
   They are historical data: permissions and current verification still use live
   policy and fresh evidence. A baseline before the latest task lets rollback
-  remove that task's facts; older compressed turns remain in transcript archives.
-  Summary requests have a separate 128 KiB input cap and reserve the configured
-  output limit within the context window. Optional narration uses a bounded
-  recent suffix with explicit omissions and head/tail excerpts. Human
+  remove that task's facts. When a rollback removes a compaction message, the
+  earlier turns it replaced are restored from its pre-compaction archive (with
+  the rolled-back turns removed there too), since its summary also describes
+  the dropped turn. If the archive is missing or unsafe to read, the plain
+  rollback stands and keeps only the baseline. `/compact` on a history that
+  holds only checkpoints or other compaction records reports nothing to compact.
+  A summary is first requested as a fork of the live conversation. When that
+  request would not fit the window minus the output limit, the oldest tool
+  results are cut to head and tail (2 KiB), then to placeholders that say the
+  omission exists only in the summary request and must not be inferred from,
+  until it fits
+  90% of that limit; newer results stay whole. Dense text such as plans and
+  logs can exceed the local estimate: a fork rejected for length is shortened
+  again against 75% of the limit and retried once. Only if that still fails,
+  or after a provider context overflow, is a flat summary used. Flat requests
+  reserve the configured output limit and take half the trigger budget, at
+  least 128 KiB, and end with a reminder of the key rules and the quoted
+  latest user request, since their rules precede a long transcript. Optional narration uses a bounded recent suffix with explicit
+  omissions and head/tail excerpts of 4 KiB per message (500 bytes per tool
+  result) at 128 KiB, growing with the input to 16 KiB per message. Human
   instructions (`constraints`) are deduplicated by content and bounded when
   historical tasks grow large while always keeping the active task. When a
   persisted checkpoint exceeds its byte or entry budget, older optional records
@@ -322,7 +363,7 @@
   aggregate entry carrying counts, member fingerprints, and the latest excerpt
   instead of being silently dropped, and older non-active constraints are
   evicted only as a fallback. Summary input requests also evict older optional
-  records and compact older failures into the aggregate entry to fit the 128 KiB
+  records and compact older failures into the aggregate entry to fit the flat
   summary cap, but never evict `constraints`. Every eviction or failure
   compaction records counts by class in the checkpoint, writes a
   `checkpoint_eviction` entry to the session audit log (failing compaction if

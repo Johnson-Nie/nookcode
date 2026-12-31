@@ -66,12 +66,16 @@ func (c *Config) contextBudget() int {
 // contextTokens combines measured usage with estimated changes since the last
 // request. It also accounts for removed content when evaluating a checkpoint.
 func (c *Config) contextTokens(view []llm.Message, defs []llm.ToolDef) int {
-	tokens, _ := c.contextTokensWithSource(view, defs)
+	return c.projectTokens(estimatePromptTokens(view, defs))
+}
+
+// projectTokens applies the measured-usage projection to a local estimate.
+func (c *Config) projectTokens(estimated int) int {
+	tokens, _ := c.projectTokensWithSource(estimated)
 	return tokens
 }
 
-func (c *Config) contextTokensWithSource(view []llm.Message, defs []llm.ToolDef) (int, bool) {
-	estimated := estimatePromptTokens(view, defs)
+func (c *Config) projectTokensWithSource(estimated int) (int, bool) {
 	if c.LastPromptTokens <= 0 {
 		return estimated, true
 	}
@@ -92,7 +96,8 @@ func (c *Config) ContextTokens(msgs []llm.Message) (int, bool) {
 	if c == nil {
 		return 0, true
 	}
-	return c.contextTokensWithSource(c.promptView(c.requestMessagesForEstimate(msgs)), c.Tools)
+	view := c.promptView(c.requestMessagesForEstimate(msgs))
+	return c.projectTokensWithSource(estimatePromptTokens(view, c.Tools))
 }
 
 func (c *Config) needsCompact(msgs []llm.Message) bool {
@@ -587,6 +592,7 @@ func (c *Config) commitCheckpointWithStats(msgs []llm.Message, usage llm.Usage, 
 		if archiveName == "" {
 			archiveName = fmt.Sprintf("%s-pre-compact-%d", c.Session.ID, time.Now().UnixNano())
 		}
+		stampCompactArchive(replacement, strings.TrimPrefix(archiveName, c.Session.ID+"-"))
 		archive, err = c.Session.ArchiveCopy(archiveName)
 		if err == nil {
 			err = c.Session.MarkCompactMessages(replacement)

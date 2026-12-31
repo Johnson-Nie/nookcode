@@ -85,7 +85,9 @@ func shrinkBatch(batch []llm.Message, maxOutput int) []llm.Message {
 }
 
 // retainRecent splits history into retained batches and the rest. The newest
-// batch is always kept, with its results shortened as far as needed.
+// batch is always kept, with its results shortened as far as needed. A final
+// reply that ends the current turn is kept too, so the context never stops on
+// bare tool results after the turn already answered.
 func retainRecent(history []llm.Message, budget int) retention {
 	limit := retainTokens(budget)
 	out := retention{older: history}
@@ -103,16 +105,26 @@ func retainRecent(history []llm.Message, budget int) retention {
 		msgs     []llm.Message
 	}
 	var kept []span
-	used := 0
-	for i := len(history) - 1; i >= 0; i-- {
+	var reply []llm.Message
+	used, end := 0, len(history)
+	if n := len(history); n-1 > taskAt && conversationSettled(history[n-1:]) {
+		reply = []llm.Message{history[n-1]}
+		reply[0].Retained = true
+		if used = messageTokens(reply); used > limit {
+			// Retaining the batches without their answer would misstate the turn.
+			return out
+		}
+		end = n - 1
+	}
+	for i := end - 1; i >= 0; i-- {
 		size := batchAt(history, i)
 		if size == 0 {
 			continue
 		}
 		msgs := shrinkBatch(history[i:i+size], limit*3/2)
 		cost := messageTokens(msgs)
-		if len(kept) == 0 && cost > limit {
-			msgs = shrinkBatch(history[i:i+size], max(retainMinOutput, limit*3/(size-1)-512))
+		if len(kept) == 0 && used+cost > limit {
+			msgs = shrinkBatch(history[i:i+size], max(retainMinOutput, (limit-used)*3/(size-1)-512))
 			cost = messageTokens(msgs)
 		}
 		if len(kept) > 0 && used+cost > limit {
@@ -121,7 +133,7 @@ func retainRecent(history []llm.Message, budget int) retention {
 		kept = append(kept, span{i, size, msgs})
 		used += cost
 	}
-	if len(kept) == 0 {
+	if len(kept) == 0 && reply == nil {
 		return out
 	}
 	out.older = nil
@@ -135,6 +147,7 @@ func retainRecent(history []llm.Message, budget int) retention {
 			out.current = append(out.current, s.msgs...)
 		}
 	}
-	out.older = append(out.older, history[next:]...)
+	out.older = append(out.older, history[next:end]...)
+	out.current = append(out.current, reply...)
 	return out
 }

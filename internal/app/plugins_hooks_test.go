@@ -262,7 +262,7 @@ func TestDoCompactRunsSessionBeforeCompactHooks(t *testing.T) {
 	if !strings.Contains(strings.Join(printed, "\n"), "[compact]") {
 		t.Fatalf("compact did not print its summary line: %v", printed)
 	}
-	if len(a.History) != 3 || a.History[0].Kind != "task" || a.History[1].Kind != "summary" || !strings.Contains(a.History[1].Content, "hi there") || a.History[2].Kind != "checkpoint" {
-		t.Fatalf("history after compact = %+v, want the active task, summary and source facts", a.History)
+	if len(a.History) != 4 || a.History[0].Kind != "task" || a.History[1].Kind != "summary" || !strings.Contains(a.History[1].Content, "hi there") || a.History[2].Kind != "checkpoint" || a.History[3].Role != "assistant" || !a.History[3].Retained {
+		t.Fatalf("history after compact = %+v, want the active task, summary, source facts and the final reply", a.History)
 	}
 }
