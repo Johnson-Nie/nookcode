@@ -143,3 +143,133 @@ func TestPromptIndexBudgetStrictWithEscapableContent(t *testing.T) {
 		t.Fatalf("PromptIndex(64) = %q, want empty (block cannot fit)", idx)
 	}
 }
+
+// A huge stored tag is truncated in rendering (storage untouched) and must
+// not suppress later entries; excess tags collapse to a +N marker and tags
+// that escape to the same text render once.
+func TestPromptIndexHugeTagDoesNotSuppressLaterEntries(t *testing.T) {
+	store := memory.OpenAt(t.TempDir(), t.TempDir())
+	if _, err := store.Save(memory.ScopeProject, "a-huge", "huge tag entry",
+		[]string{strings.Repeat("x", 10000)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Save(memory.ScopeProject, "b-small", "small entry", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Save(memory.ScopeGlobal, "c-many", "many tags entry",
+		[]string{"t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8", "t9", "t10", "a b", "a\nb"}); err != nil {
+		t.Fatal(err)
+	}
+
+	idx := store.PromptIndex(4096)
+	if len(idx) > 4096 {
+		t.Fatalf("PromptIndex len = %d > 4096:\n%s", len(idx), idx)
+	}
+	for _, want := range []string{"a-huge", "b-small", "c-many", "...]", "+3]"} {
+		if !strings.Contains(idx, want) {
+			t.Fatalf("PromptIndex missing %q:\n%s", want, idx)
+		}
+	}
+	if strings.Contains(idx, "more memories") {
+		t.Fatalf("no entry should be omitted:\n%s", idx)
+	}
+	if n := strings.Count(idx, "a b"); n != 1 {
+		t.Fatalf("escaped-duplicate tag rendered %d times, want 1:\n%s", n, idx)
+	}
+	// The stored tag itself is not truncated.
+	entry, ok, err := store.Get(memory.ScopeProject, "a-huge")
+	if err != nil || !ok || len(entry.Tags) != 1 || len(entry.Tags[0]) != 10000 {
+		t.Fatalf("stored tag mutated: ok=%v err=%v tags=%v", ok, err, entry.Tags)
+	}
+}
+
+// An entry whose rendered chunk cannot fit is skipped and counted in the
+// omitted line; later entries still render, and a section with no rendered
+// entries gets no header.
+func TestPromptIndexSkipsOversizedEntryAndCountsOmitted(t *testing.T) {
+	bigKey := strings.Repeat("<", 128) // escapes to 512 bytes, over a 512 budget alone
+
+	store := memory.OpenAt(t.TempDir(), t.TempDir())
+	if _, err := store.Save(memory.ScopeProject, bigKey, "big entry", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Save(memory.ScopeProject, "z-small", "small entry", nil); err != nil {
+		t.Fatal(err)
+	}
+	idx := store.PromptIndex(512)
+	if len(idx) > 512 {
+		t.Fatalf("PromptIndex(512) len = %d:\n%s", len(idx), idx)
+	}
+	if !strings.Contains(idx, "- (project) z-small: small entry") {
+		t.Fatalf("later small entry suppressed by oversized entry:\n%s", idx)
+	}
+	if !strings.Contains(idx, "- ... (1 more memories; use memory search/list)") {
+		t.Fatalf("omitted count wrong:\n%s", idx)
+	}
+	if n := strings.Count(idx, "Project memories"); n != 1 {
+		t.Fatalf("project header count = %d, want 1:\n%s", n, idx)
+	}
+	if strings.Index(idx, "Project memories") > strings.Index(idx, "z-small") {
+		t.Fatalf("project header not before first rendered entry:\n%s", idx)
+	}
+
+	// Whole project section skipped: no project header, global still renders.
+	store2 := memory.OpenAt(t.TempDir(), t.TempDir())
+	if _, err := store2.Save(memory.ScopeProject, bigKey, "big entry", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store2.Save(memory.ScopeGlobal, "g-small", "global entry", nil); err != nil {
+		t.Fatal(err)
+	}
+	idx2 := store2.PromptIndex(512)
+	if len(idx2) > 512 {
+		t.Fatalf("PromptIndex(512) len = %d:\n%s", len(idx2), idx2)
+	}
+	if strings.Contains(idx2, "Project memories") {
+		t.Fatalf("header rendered for fully-skipped section:\n%s", idx2)
+	}
+	if !strings.Contains(idx2, "Global memories") || !strings.Contains(idx2, "- (global) g-small: global entry") {
+		t.Fatalf("global entry missing:\n%s", idx2)
+	}
+	if !strings.Contains(idx2, "(1 more memories") {
+		t.Fatalf("omitted count wrong:\n%s", idx2)
+	}
+}
+
+// Format characters (zero-width, bidi controls) collapse like whitespace so
+// they cannot hide or reorder prompt text.
+func TestPromptIndexCollapsesFormatCharacters(t *testing.T) {
+	store := memory.OpenAt(t.TempDir(), t.TempDir())
+	if _, err := store.Save(memory.ScopeProject,
+		"a\u200bb\u202ec", "x\u200by\u202ez", []string{"p\u200bq"}); err != nil {
+		t.Fatal(err)
+	}
+	idx := store.PromptIndex(4096)
+	if strings.ContainsAny(idx, "\u200b\u202e") {
+		t.Fatalf("format character survived rendering:\n%q", idx)
+	}
+	if !strings.Contains(idx, "- (project) a b c [p q]: x y z") {
+		t.Fatalf("format characters not collapsed to spaces:\n%s", idx)
+	}
+}
+
+// Budget boundary at the minimum block size: header + omitted line + footer
+// is 343 bytes for a single entry; below that nothing renders, at it the
+// omitted-only block renders exactly, and with room for the entry it shows.
+func TestPromptIndexMinimumBlockBoundary(t *testing.T) {
+	store := memory.OpenAt(t.TempDir(), t.TempDir())
+	if _, err := store.Save(memory.ScopeProject, "k", "v", nil); err != nil {
+		t.Fatal(err)
+	}
+	if idx := store.PromptIndex(342); idx != "" {
+		t.Fatalf("PromptIndex(342) = %q, want empty below minimum block", idx)
+	}
+	idx := store.PromptIndex(343)
+	if len(idx) != 343 || !strings.Contains(idx, "(1 more memories") {
+		t.Fatalf("PromptIndex(343) len = %d, want 343 omitted-only block:\n%s", len(idx), idx)
+	}
+	idx = store.PromptIndex(4096)
+	if !strings.Contains(idx, "- (project) k: v") || strings.Contains(idx, "more memories") {
+		t.Fatalf("entry missing at full budget:\n%s", idx)
+	}
+}

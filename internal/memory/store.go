@@ -504,17 +504,23 @@ func (s *Store) promptIndex(maxBytes int, includeProject bool) string {
 	if b.Len()+len(omittedLine(len(entries)))+len(footer) > maxBytes {
 		return ""
 	}
+	// Reserve room for the omitted line at its maximum length (all entries
+	// omitted) so the strict budget holds whatever ends up skipped. An
+	// entry whose chunk does not fit is skipped, not fatal: later, smaller
+	// entries still render, and a section header is only emitted with the
+	// first rendered entry of its section.
+	reserve := len(omittedLine(len(entries))) + len(footer)
 	omitted := 0
 	section := ""
-	for i, e := range entries {
+	for _, e := range entries {
 		chunk := ""
 		if e.Scope != section {
 			chunk = scopeSectionHeader(e.Scope)
 		}
 		chunk += promptIndexLine(e)
-		if b.Len()+len(chunk)+len(omittedLine(len(entries)-i-1))+len(footer) > maxBytes {
-			omitted = len(entries) - i
-			break
+		if b.Len()+len(chunk)+reserve > maxBytes {
+			omitted++
+			continue
 		}
 		section = e.Scope
 		b.WriteString(chunk)
@@ -535,19 +541,36 @@ func scopeSectionHeader(scope string) string {
 	}
 }
 
+// Rendered-tag bounds: stored tags have no length or count cap, so without
+// these one entry could exceed the whole index budget and crowd out every
+// other memory. Rendering only; stored tags are untouched.
+const (
+	maxPromptTags     = 8
+	maxPromptTagBytes = 48
+)
+
 func promptIndexLine(e Entry) string {
 	tagStr := ""
 	if len(e.Tags) > 0 {
 		tags := append([]string(nil), e.Tags...)
 		sort.Strings(tags)
+		seen := make(map[string]bool, len(tags))
 		escaped := make([]string, 0, len(tags))
 		for _, tag := range tags {
-			if t := escapePromptField(tag); t != "" {
-				escaped = append(escaped, t)
+			t := truncatePromptTag(escapePromptField(tag))
+			if t == "" || seen[t] {
+				continue
 			}
+			seen[t] = true
+			escaped = append(escaped, t)
 		}
 		if len(escaped) > 0 {
-			tagStr = " [" + strings.Join(escaped, ", ") + "]"
+			shown := escaped
+			if len(shown) > maxPromptTags {
+				shown = append(append([]string(nil), shown[:maxPromptTags]...),
+					fmt.Sprintf("+%d", len(escaped)-maxPromptTags))
+			}
+			tagStr = " [" + strings.Join(shown, ", ") + "]"
 		}
 	}
 	key := escapePromptField(e.Key)
@@ -574,6 +597,19 @@ func escapePromptField(s string) string {
 		return unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r)
 	}), " ")
 	return promptFieldEscaper.Replace(s)
+}
+
+// truncatePromptTag bounds one escaped tag to maxPromptTagBytes, marking
+// truncation with an ellipsis and never splitting an entity escape.
+func truncatePromptTag(s string) string {
+	if len(s) <= maxPromptTagBytes {
+		return s
+	}
+	cut := textutil.Prefix(s, maxPromptTagBytes)
+	if amp := strings.LastIndex(cut, "&"); amp > strings.LastIndex(cut, ";") {
+		cut = cut[:amp]
+	}
+	return cut + "..."
 }
 
 func oneLineSnippet(s string, maxChars int) string {
