@@ -211,7 +211,6 @@ type anthropicEvent struct {
 	} `json:"message"`
 	Usage *anthropicUsage `json:"usage"`
 }
-
 type anthropicUsage struct {
 	invalid                          bool
 	hasInput, hasOutput, hasCreation bool
@@ -390,7 +389,6 @@ func (c *Client) anthropicCacheControl() *anthropicCacheControl {
 	}
 	return cc
 }
-
 func copyAnthropicCacheControl(cc *anthropicCacheControl) *anthropicCacheControl {
 	if cc == nil {
 		return nil
