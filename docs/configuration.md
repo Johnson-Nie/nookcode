@@ -227,6 +227,19 @@ invocation. Once the count reaches the limit, the turn is blocked
 least 1. In Go, a zero `agent.Config.MaxFailedFixAttempts` selects the
 default.
 
+## LLM retry budget (`maxLLMAttempts`)
+
+`maxLLMAttempts` (optional integer, `null` or `0` = default `4`; explicit
+`1` = no retry; range `0`–`20`) caps attempts per LLM call (first attempt
+plus retries). Failures are classified before retrying:
+
+| Category | Behavior |
+| --- | --- |
+| Quota-exhausted 429 (`insufficient_quota`, `credit balance`, `usage limit`, `额度已用完`, etc.) | Never retried; ordinary rate-limit 429s still retry. |
+| DNS `IsNotFound` (NXDOMAIN / no such host) | Retried up to `min(maxLLMAttempts, 4)` attempts; a brief offline period can surface this way, but a dead hostname still fails after at most 4 attempts. |
+| Transport-level connection refused (`ECONNREFUSED` / Windows `WSAECONNREFUSED`) | Never retried. Classification uses typed transport errors only, never API body text, so a 502/503 gateway body mentioning `Connection refused` stays retryable. A stopped local proxy fails fast; start it and retry. |
+| Transient 408/500/502/503/504/529, ordinary 429/403, idle stream timeout, protocol/stream cutoff | Retried up to `maxLLMAttempts`. Backoff is 2s, 4s, 8s, 16s (capped at 16s); with `Retry-After` or `retry-after-ms`, delay is `min(max(retryAfter, cappedBackoff), 60s)`. |
+
 ## Bash output limits
 
 Control how much `bash` output is returned inline to the model (the

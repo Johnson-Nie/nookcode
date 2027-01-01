@@ -204,6 +204,8 @@ type File struct {
 	// DisabledTools omits matching tools (exact name or prefix ending with "*")
 	// from wire registration and execution.
 	DisabledTools []string `json:"disabledTools,omitempty"`
+	// MaxLLMAttempts caps attempts per LLM call (nil/0 = default 4, 1 = no retry).
+	MaxLLMAttempts *int `json:"maxLLMAttempts,omitempty"`
 	// DeferredTools moves non-core built-in tools and external MCP tools into a
 	// static deferred registry accessed via tool_search and tool_call.
 	DeferredTools *bool `json:"deferredTools,omitempty"`
