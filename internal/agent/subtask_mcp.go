@@ -27,7 +27,7 @@ type serverToolLister interface {
 
 // parentTools is everything the parent can call, deferred tools included.
 func (c *Config) parentTools() []llm.ToolDef {
-	return append(slices.Clone(c.Tools), c.DeferredTools...)
+	return append(slices.Clone(c.eagerTools()), c.deferredTools()...)
 }
 
 // agentMCPTools returns the tools of the servers the type names that the parent

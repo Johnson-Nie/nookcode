@@ -17,12 +17,12 @@ import (
 func ToolDefs() []llm.ToolDef { return tools.Defs() }
 
 func (c *Config) validateArgs(name, args string) error {
-	for _, def := range c.Tools {
+	for _, def := range c.eagerTools() {
 		if def.Function.Name == name {
 			return toolargs.Validate(def.Function.Parameters, args)
 		}
 	}
-	for _, def := range c.DeferredTools {
+	for _, def := range c.deferredTools() {
 		if def.Function.Name == name {
 			return toolargs.Validate(def.Function.Parameters, args)
 		}
@@ -110,7 +110,7 @@ func (c *Config) runTask(ctx context.Context, history []llm.Message, reviewInten
 
 	steps, hasCap := c.EffectiveMaxSteps()
 	guidanceState := c.newGuidanceTurn()
-	msgs := append([]llm.Message{{Role: "system", Content: c.System + verificationInstructions(c.Verification)}}, history...)
+	msgs := append([]llm.Message{{Role: "system", Content: c.systemPrompt() + verificationInstructions(c.Verification)}}, history...)
 	if guidanceState != nil {
 		msgs = guidanceState.restoreHistory(msgs)
 	}
@@ -190,7 +190,7 @@ func (c *Config) runTask(ctx context.Context, history []llm.Message, reviewInten
 			offeredGuidance = guidanceOffers(apiMsgs)
 		}
 		c.LastPromptTokens = usage.PromptTokens
-		c.lastPromptEstimate = estimatePromptTokens(apiMsgs, c.Tools)
+		c.lastPromptEstimate = estimatePromptTokens(apiMsgs, c.eagerTools())
 		if usage.PromptTokens > 0 && c.compactThrash.verify(usage.PromptTokens, c.contextBudget()) {
 			c.emit(Event{
 				Kind: EventNotice,
@@ -264,7 +264,7 @@ func (c *Config) runTask(ctx context.Context, history []llm.Message, reviewInten
 
 // graceClosingInstruction formats the final user message appended for a grace
 // call. Keeping closing instructions in the appended user message (rather than
-// mutating msgs[0] or stripping c.Tools) preserves the live prompt KV cache.
+// mutating msgs[0] or stripping the eager tools) preserves the live prompt KV cache.
 func graceClosingInstruction(instruction string, isWorker bool) string {
 	text := strings.TrimSpace(instruction)
 	if isWorker {
@@ -288,7 +288,7 @@ func graceClosingInstruction(instruction string, isWorker bool) string {
 }
 
 // graceCall makes one final wrap-up call after the step cap (or a blocked turn).
-// It keeps msgs[0] and c.Tools immutable to preserve the warm prompt KV cache,
+// It keeps msgs[0] and the eager tool list immutable to preserve the warm prompt KV cache,
 // instructs the model in the appended user message not to call tools, and never
 // executes any tool calls returned in the response.
 func (c *Config) graceCall(ctx context.Context, msgs []llm.Message, instruction string, guidanceState *guidanceTurn) (string, llm.Usage, error) {
@@ -300,7 +300,7 @@ func (c *Config) graceCall(ctx context.Context, msgs []llm.Message, instruction 
 	instructionMsg := llm.Message{Role: "user", Kind: "grace", Content: graceClosingInstruction(instruction, c.worker != nil)}
 	graceMsgs := append(msgs[:len(msgs):len(msgs)], instructionMsg)
 	var total llm.Usage
-	if c.ContextLimit > 0 && c.contextTokens(c.promptView(graceMsgs), c.Tools) >= c.contextBudget() {
+	if c.ContextLimit > 0 && c.contextTokens(c.promptView(graceMsgs), c.eagerTools()) >= c.contextBudget() {
 		compacted, u, err := c.compactInLoop(graceCtx, msgs, &checkpointPreparation{guidance: guidanceState, closing: &instructionMsg})
 		c.addObservedUsage(&total, u)
 		c.emit(Event{Kind: EventStepUsage, Usage: u})
@@ -308,18 +308,18 @@ func (c *Config) graceCall(ctx context.Context, msgs []llm.Message, instruction 
 			return "", total, err
 		}
 		graceMsgs = append(compacted, instructionMsg)
-		if !c.checkpointContextFits(graceMsgs, c.Tools) {
+		if !c.checkpointContextFits(graceMsgs, c.eagerTools()) {
 			return "", total, errors.New("grace call does not fit the context budget")
 		}
 	}
 	apiMsgs := c.promptView(graceMsgs)
 	// Bound grace calls to a single attempt without mutating c.MaxLLMAttempts.
-	result, err := c.streamVisibleStep(graceCtx, apiMsgs, c.Tools, 1)
+	result, err := c.streamVisibleStep(graceCtx, apiMsgs, c.eagerTools(), 1)
 	final, usage, spent := result.assistant, result.usage, result.spent
 	c.addObservedUsage(&total, spent)
 	if usage.PromptTokens > 0 {
 		c.LastPromptTokens = usage.PromptTokens
-		c.lastPromptEstimate = estimatePromptTokens(apiMsgs, c.Tools)
+		c.lastPromptEstimate = estimatePromptTokens(apiMsgs, c.eagerTools())
 	}
 	c.emit(Event{Kind: EventStepUsage, Usage: spent})
 	if err != nil {

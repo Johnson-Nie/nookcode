@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 
 	"nook/internal/approvalmode"
@@ -112,7 +113,7 @@ func TestToolSearchUnlocksProxyInNextRequestOnly(t *testing.T) {
 	}
 }
 
-func TestSearchedDeferredLimitPruneAndReset(t *testing.T) {
+func TestSearchedDeferredLimitReloadClearAndReset(t *testing.T) {
 	c := &Config{DeferredTools: []llm.ToolDef{
 		llm.Tool("mcp__a__one", "First demo tool.", `{"type":"object"}`),
 		llm.Tool("mcp__a__two", "Second demo tool.", `{"type":"object"}`),
@@ -124,16 +125,94 @@ func TestSearchedDeferredLimitPruneAndReset(t *testing.T) {
 	if len(snap) != 1 {
 		t.Fatalf("searched set = %v, want exactly the one returned schema", snap)
 	}
-	// Prune drops entries no longer deferred.
-	c.DeferredTools = c.DeferredTools[:0]
-	c.PruneSearchedDeferredTools()
+	// Registry replacement (ReloadPlugins) clears the whole set, even
+	// for a same-name tool that stays deferred: its schema may have
+	// changed, so it must be searched again before tool_call unlocks it.
+	searchedName := ""
+	for name := range snap {
+		searchedName = name
+	}
+	c.ReplaceToolRegistry(nil, []llm.ToolDef{
+		llm.Tool(searchedName, "Demo tool with a changed schema.", `{"type":"object","properties":{"other":{"type":"string"}}}`),
+	}, "")
 	if len(c.searchedDeferredSnapshot()) != 0 {
-		t.Fatal("prune kept searched entry for removed deferred tool")
+		t.Fatal("registry replacement kept searched entry for same-name tool with changed schema")
+	}
+	if c.isSearchedDeferred(searchedName) {
+		t.Fatal("changed-schema tool still unlocked after reload")
 	}
 	// Reset clears the set.
 	c.recordSearchedDeferred([]string{"mcp__a__one"})
 	c.ResetSessionState()
 	if len(c.searchedDeferredSnapshot()) != 0 {
 		t.Fatal("ResetSessionState kept searched set")
+	}
+}
+
+// A mid-turn reload that swaps a tool from eager to deferred at equal
+// slice counts must rebuild the index: the count-keyed cache used to
+// keep believing the tool was eager and let direct calls bypass the
+// gate.
+func TestToolIndexRebuildsOnEqualCountPartitionSwap(t *testing.T) {
+	eager := []llm.ToolDef{llm.Tool("alpha", "Alpha.", `{"type":"object"}`)}
+	deferred := []llm.ToolDef{llm.Tool("beta", "Beta.", `{"type":"object"}`)}
+	c := &Config{Tools: eager, DeferredTools: deferred}
+	tr := &taskRun{c: c}
+	if !tr.isEagerTool("alpha") || tr.isEagerTool("beta") || !tr.isDeferredTool("beta") {
+		t.Fatal("initial partition indexed wrong")
+	}
+	// Swap partitions; both counts stay 1.
+	c.ReplaceToolRegistry(deferred, eager, "")
+	if tr.isEagerTool("alpha") || !tr.isDeferredTool("alpha") {
+		t.Fatal("index kept alpha eager after equal-count partition swap")
+	}
+	if !tr.isEagerTool("beta") || tr.isDeferredTool("beta") {
+		t.Fatal("index kept beta deferred after equal-count partition swap")
+	}
+	// Same partition, changed schema: validation must use the new schema.
+	c.ReplaceToolRegistry(nil, []llm.ToolDef{
+		llm.Tool("alpha", "Alpha.", `{"type":"object","properties":{"n":{"type":"number"}},"required":["n"]}`),
+	}, "")
+	if err := tr.validateToolArgs("alpha", `{"n":"not-a-number"}`); err == nil {
+		t.Fatal("validateToolArgs used stale schema after registry replacement")
+	}
+}
+
+// Reload racing a running turn's searches and gate checks must be
+// race-clean and never leave a searched entry for a replaced registry
+// visible to the gate's live check once the reload has completed.
+func TestToolRegistryReloadConcurrentWithSearchAndGate(t *testing.T) {
+	mk := func(desc string) []llm.ToolDef {
+		return []llm.ToolDef{llm.Tool("mcp__demo__echo", desc, `{"type":"object","properties":{"text":{"type":"string"}}}`)}
+	}
+	c := &Config{DeferredTools: mk("Echo demo.")}
+	tr := &taskRun{c: c, searchedAtRequest: map[string]bool{}}
+	var wg sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func(n int) {
+			defer wg.Done()
+			for j := 0; j < 50; j++ {
+				switch n % 4 {
+				case 0:
+					c.ReplaceToolRegistry(nil, mk("Echo demo, reloaded."), "")
+				case 1:
+					_, _ = c.searchDeferredTools(`{"query":"echo","limit":1}`)
+				case 2:
+					_ = tr.isDeferredTool("mcp__demo__echo")
+					_ = c.isSearchedDeferred("mcp__demo__echo")
+					_ = c.searchedDeferredSnapshot()
+				case 3:
+					_ = c.eagerTools()
+					_ = c.deferredTools()
+					_ = c.systemPrompt()
+				}
+			}
+		}(i)
+	}
+	wg.Wait()
+	c.ReplaceToolRegistry(nil, mk("Echo demo, final."), "")
+	if c.isSearchedDeferred("mcp__demo__echo") {
+		t.Fatal("searched entry survived final registry replacement")
 	}
 }

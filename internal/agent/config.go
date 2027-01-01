@@ -87,11 +87,16 @@ type Config struct {
 	Exec          *tools.Executor
 	Tools         []llm.ToolDef
 	DeferredTools []llm.ToolDef
-	// searchedDeferred records deferred tools whose schemas tool_search has
-	// returned in this session; the tool_call gate requires membership.
-	// Guarded by searchedMu; cleared by ResetSessionState and pruned when
-	// the deferred registry is rebuilt (ReloadPlugins).
-	searchedMu       sync.Mutex
+	// toolsMu guards Tools, DeferredTools, System and searchedDeferred.
+	// Writers replace the slices wholesale (ReplaceToolRegistry /
+	// SetEagerTools); readers snapshot the slice headers under the lock
+	// and treat the definitions as immutable. searchedDeferred records
+	// deferred tools whose schemas tool_search has returned in this
+	// session; the tool_call gate requires membership. It is cleared by
+	// ResetSessionState and whenever the registry is replaced
+	// (ReloadPlugins), so a same-name tool with a changed schema must be
+	// searched again.
+	toolsMu          sync.Mutex
 	searchedDeferred map[string]bool
 	System           string
 	modeMu           sync.RWMutex
@@ -321,9 +326,9 @@ func (c *Config) ResetCompactThrash() {
 
 // ResetSessionState clears guards and token accounting owned by one session.
 func (c *Config) ResetSessionState() {
-	c.searchedMu.Lock()
+	c.toolsMu.Lock()
 	c.searchedDeferred = nil
-	c.searchedMu.Unlock()
+	c.toolsMu.Unlock()
 	c.doomLoop = nil
 	c.worktrees.clear()
 	c.keptWorktrees.removeAll()

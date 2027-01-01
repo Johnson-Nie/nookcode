@@ -59,12 +59,13 @@ func (a *App) ReloadPlugins(ctx context.Context) []error {
 			all = append(all, tools.TeamToolDefs()...)
 		}
 		a.allTools = all
-		a.Cfg.Tools = a.allTools
-		a.Cfg.DeferredTools = deferred
-		a.Cfg.PruneSearchedDeferredTools()
+		system := ""
 		if a.baseSystem != "" {
-			a.Cfg.System = a.baseSystem + agent.BuildDeferredDirectory(deferred)
+			system = a.baseSystem + agent.BuildDeferredDirectory(deferred)
 		}
+		// Atomic swap; also clears the searched-deferred set so tools
+		// re-registered with changed schemas must be searched again.
+		a.Cfg.ReplaceToolRegistry(a.allTools, deferred, system)
 	}
 	for _, err := range errs {
 		fmt.Fprintf(os.Stderr, "warning: plugin: %v\n", err)

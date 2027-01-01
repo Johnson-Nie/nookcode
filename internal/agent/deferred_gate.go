@@ -1,7 +1,9 @@
 package agent
 
 import (
+	"encoding/json"
 	"fmt"
+	"hash/fnv"
 
 	"nook/internal/llm"
 	"nook/internal/toolargs"
@@ -13,6 +15,46 @@ import (
 //
 // searchedAtRequest (on taskRun) is the searched-deferred set captured
 // when the current model request started; nil fails the gate closed.
+
+// ensureToolIndex rebuilds the eager/deferred schema index whenever
+// the tool partition actually changes. The cache key is a signature
+// over partition, names and parameter schemas — not slice lengths —
+// so a mid-turn reload that swaps a tool between eager and deferred
+// at equal counts (or changes a schema in place) cannot leave a stale
+// index that bypasses the gate.
+func (t *taskRun) ensureToolIndex() {
+	eager, deferred := t.c.toolLists()
+	sig := toolPartitionSignature(eager, deferred)
+	if t.eagerSchemas != nil && t.toolIndexSig == sig {
+		return
+	}
+	t.eagerSchemas = make(map[string]json.RawMessage, len(eager))
+	for _, d := range eager {
+		t.eagerSchemas[d.Function.Name] = d.Function.Parameters
+	}
+	t.deferredSchemas = make(map[string]json.RawMessage, len(deferred))
+	for _, d := range deferred {
+		t.deferredSchemas[d.Function.Name] = d.Function.Parameters
+	}
+	t.toolIndexSig = sig
+}
+
+func toolPartitionSignature(eager, deferred []llm.ToolDef) uint64 {
+	h := fnv.New64a()
+	for _, part := range []struct {
+		marker byte
+		defs   []llm.ToolDef
+	}{{'e', eager}, {'d', deferred}} {
+		for _, d := range part.defs {
+			h.Write([]byte{part.marker})
+			h.Write([]byte(d.Function.Name))
+			h.Write([]byte{0})
+			h.Write(d.Function.Parameters)
+			h.Write([]byte{0})
+		}
+	}
+	return h.Sum64()
+}
 
 func (t *taskRun) isEagerTool(name string) bool {
 	t.ensureToolIndex()
@@ -67,7 +109,7 @@ func (t *taskRun) denyDirectDeferredTool(tc llm.ToolCall, argsJSON string) bool 
 	if !t.isDeferredTool(tc.Function.Name) {
 		return false
 	}
-	if t.searchedAtRequest[tc.Function.Name] {
+	if t.searchedAtRequest[tc.Function.Name] && t.c.isSearchedDeferred(tc.Function.Name) {
 		t.denyPolicyTool(tc, tc.Function.Name, argsJSON, tools.AuditSourcePolicy,
 			"deferred tool called directly",
 			"tool not offered: "+tc.Function.Name,
@@ -85,7 +127,10 @@ func (t *taskRun) denyDirectDeferredTool(tc llm.ToolCall, argsJSON string) bool 
 // allowed. It runs before mode, plugin/PreToolUse hooks, approval and
 // execution, and reports whether the call has been denied.
 func (t *taskRun) denyUnloadedProxyTarget(tc llm.ToolCall, targetName, targetArgs string) bool {
-	if t.isDeferredTool(targetName) && !t.searchedAtRequest[targetName] {
+	// Both checks matter: the request snapshot stops search+call in one
+	// response, and the live set stops a call whose schema was searched
+	// before a mid-turn reload replaced the registry (which clears it).
+	if t.isDeferredTool(targetName) && !(t.searchedAtRequest[targetName] && t.c.isSearchedDeferred(targetName)) {
 		t.denyUnloadedTool(tc, targetName, targetArgs)
 		return true
 	}

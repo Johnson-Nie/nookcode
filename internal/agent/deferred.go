@@ -167,6 +167,11 @@ func (c *Config) searchDeferredTools(argsJSON string) (tools.ToolResult, error) 
 	if limit <= 0 {
 		limit = 5
 	}
+	// Hold toolsMu across the scan and the searched-set record so a
+	// concurrent registry replacement (ReloadPlugins) cannot clear the
+	// set between reading the old schemas and recording them.
+	c.toolsMu.Lock()
+	defer c.toolsMu.Unlock()
 	if limit > 20 {
 		limit = 20
 	}
@@ -237,18 +242,23 @@ func (c *Config) searchDeferredTools(argsJSON string) (tools.ToolResult, error) 
 	for i, entry := range out {
 		names[i] = entry.Name
 	}
-	c.recordSearchedDeferred(names)
+	c.recordSearchedDeferredLocked(names)
 	return tools.ToolResult{Text: string(raw)}, nil
 }
 
 // recordSearchedDeferred marks deferred tools whose schemas tool_search
 // returned, unlocking them for tool_call from the next request on.
 func (c *Config) recordSearchedDeferred(names []string) {
+	c.toolsMu.Lock()
+	defer c.toolsMu.Unlock()
+	c.recordSearchedDeferredLocked(names)
+}
+
+// recordSearchedDeferredLocked requires toolsMu to be held.
+func (c *Config) recordSearchedDeferredLocked(names []string) {
 	if len(names) == 0 {
 		return
 	}
-	c.searchedMu.Lock()
-	defer c.searchedMu.Unlock()
 	if c.searchedDeferred == nil {
 		c.searchedDeferred = make(map[string]bool, len(names))
 	}
@@ -262,33 +272,13 @@ func (c *Config) recordSearchedDeferred(names []string) {
 // same assistant message does not unlock a tool_call beside it: the model
 // had not seen the schema when it generated that call.
 func (c *Config) searchedDeferredSnapshot() map[string]bool {
-	c.searchedMu.Lock()
-	defer c.searchedMu.Unlock()
+	c.toolsMu.Lock()
+	defer c.toolsMu.Unlock()
 	snap := make(map[string]bool, len(c.searchedDeferred))
 	for name := range c.searchedDeferred {
 		snap[name] = true
 	}
 	return snap
-}
-
-// PruneSearchedDeferredTools drops searched entries that are no longer in
-// the deferred registry, so a tool removed and later re-registered (e.g.
-// by ReloadPlugins) must be searched again before tool_call unlocks it.
-func (c *Config) PruneSearchedDeferredTools() {
-	c.searchedMu.Lock()
-	defer c.searchedMu.Unlock()
-	if len(c.searchedDeferred) == 0 {
-		return
-	}
-	live := make(map[string]bool, len(c.DeferredTools))
-	for _, d := range c.DeferredTools {
-		live[d.Function.Name] = true
-	}
-	for name := range c.searchedDeferred {
-		if !live[name] {
-			delete(c.searchedDeferred, name)
-		}
-	}
 }
 
 type toolCallProxyArgs struct {

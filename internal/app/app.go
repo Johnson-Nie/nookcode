@@ -311,7 +311,7 @@ func (a *App) SetTeamMode(enabled bool) {
 	}
 	a.allTools = filtered
 	if a.Cfg != nil {
-		a.Cfg.Tools = a.allTools
+		a.Cfg.SetEagerTools(a.allTools)
 	}
 }
 

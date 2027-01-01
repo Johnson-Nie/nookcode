@@ -26,8 +26,7 @@ type taskRun struct {
 	viewCache         promptViewCache
 	eagerSchemas      map[string]json.RawMessage
 	deferredSchemas   map[string]json.RawMessage
-	eagerCount        int
-	deferredCount     int
+	toolIndexSig      uint64          // signature of the indexed tool partition; see deferred_gate.go
 	searchedAtRequest map[string]bool // see deferred_gate.go
 	pending           []pendingJob
 	total             llm.Usage
@@ -164,22 +163,6 @@ func (t *taskRun) drainIfBlocked(recollect bool) (bool, error) {
 	return false, nil
 }
 
-func (t *taskRun) ensureToolIndex() {
-	if t.eagerSchemas != nil && t.eagerCount == len(t.c.Tools) && t.deferredCount == len(t.c.DeferredTools) {
-		return
-	}
-	t.eagerSchemas = make(map[string]json.RawMessage, len(t.c.Tools))
-	for _, d := range t.c.Tools {
-		t.eagerSchemas[d.Function.Name] = d.Function.Parameters
-	}
-	t.deferredSchemas = make(map[string]json.RawMessage, len(t.c.DeferredTools))
-	for _, d := range t.c.DeferredTools {
-		t.deferredSchemas[d.Function.Name] = d.Function.Parameters
-	}
-	t.eagerCount = len(t.c.Tools)
-	t.deferredCount = len(t.c.DeferredTools)
-}
-
 func (t *taskRun) promptView() []llm.Message {
 	return t.viewCache.render(t.c, t.msgs)
 }
@@ -188,7 +171,7 @@ func (t *taskRun) maybeCompact() error {
 	if t.c.ContextLimit <= 0 {
 		return nil
 	}
-	est := t.c.contextTokens(t.promptView(), t.c.Tools)
+	est := t.c.contextTokens(t.promptView(), t.c.eagerTools())
 	budget := t.c.contextBudget()
 	if !t.c.compactThrash.allow(est, budget, t.c.ContextLimit) {
 		return nil
@@ -215,7 +198,7 @@ func (t *taskRun) maybeCompact() error {
 	}
 	t.msgs = compacted
 	t.viewCache.invalidate()
-	if t.c.contextTokens(t.promptView(), t.c.Tools) >= t.c.contextBudget() {
+	if t.c.contextTokens(t.promptView(), t.c.eagerTools()) >= t.c.contextBudget() {
 		err := fmt.Errorf("context still exceeds the budget after compaction; reduce the task, system prompt or tool definitions, or select a larger context window")
 		_, _, _ = t.fail(TerminalError, err)
 		return err
