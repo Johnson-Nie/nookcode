@@ -116,7 +116,7 @@ func BuildDeferredDirectory(deferred []llm.ToolDef) string {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("\n\nDeferred tools (call tool_search to inspect full JSON schema, then tool_call to invoke):\n")
+	b.WriteString("\n\nDeferred tools (call tool_search first to load the full JSON schema, then invoke via tool_call in a later request; unsearched deferred tools are rejected):\n")
 	for i, d := range deferred {
 		summary := firstSentence(d.Function.Description, 100)
 		var line string
@@ -231,7 +231,64 @@ func (c *Config) searchDeferredTools(argsJSON string) (tools.ToolResult, error) 
 	if err != nil {
 		return tools.ToolResult{}, err
 	}
+	// Only names whose schemas were actually returned count as searched;
+	// matches cut by limit stay gated.
+	names := make([]string, len(out))
+	for i, entry := range out {
+		names[i] = entry.Name
+	}
+	c.recordSearchedDeferred(names)
 	return tools.ToolResult{Text: string(raw)}, nil
+}
+
+// recordSearchedDeferred marks deferred tools whose schemas tool_search
+// returned, unlocking them for tool_call from the next request on.
+func (c *Config) recordSearchedDeferred(names []string) {
+	if len(names) == 0 {
+		return
+	}
+	c.searchedMu.Lock()
+	defer c.searchedMu.Unlock()
+	if c.searchedDeferred == nil {
+		c.searchedDeferred = make(map[string]bool, len(names))
+	}
+	for _, name := range names {
+		c.searchedDeferred[name] = true
+	}
+}
+
+// searchedDeferredSnapshot copies the searched set at request start. The
+// gate judges a response against this snapshot, so a tool_search in the
+// same assistant message does not unlock a tool_call beside it: the model
+// had not seen the schema when it generated that call.
+func (c *Config) searchedDeferredSnapshot() map[string]bool {
+	c.searchedMu.Lock()
+	defer c.searchedMu.Unlock()
+	snap := make(map[string]bool, len(c.searchedDeferred))
+	for name := range c.searchedDeferred {
+		snap[name] = true
+	}
+	return snap
+}
+
+// PruneSearchedDeferredTools drops searched entries that are no longer in
+// the deferred registry, so a tool removed and later re-registered (e.g.
+// by ReloadPlugins) must be searched again before tool_call unlocks it.
+func (c *Config) PruneSearchedDeferredTools() {
+	c.searchedMu.Lock()
+	defer c.searchedMu.Unlock()
+	if len(c.searchedDeferred) == 0 {
+		return
+	}
+	live := make(map[string]bool, len(c.DeferredTools))
+	for _, d := range c.DeferredTools {
+		live[d.Function.Name] = true
+	}
+	for name := range c.searchedDeferred {
+		if !live[name] {
+			delete(c.searchedDeferred, name)
+		}
+	}
 }
 
 type toolCallProxyArgs struct {

@@ -29,12 +29,15 @@ type taskRun struct {
 	deferredSchemas map[string]json.RawMessage
 	eagerCount      int
 	deferredCount   int
-	pending         []pendingJob
-	total           llm.Usage
-	lastText        string
-	stopBlocks      int
-	warnOnDoomLoop  bool
-	prefetch        *readOnlyPrefetch
+	// searchedAtRequest is the searched-deferred set captured when the
+	// current model request started; nil fails the gate closed.
+	searchedAtRequest map[string]bool
+	pending           []pendingJob
+	total             llm.Usage
+	lastText          string
+	stopBlocks        int
+	warnOnDoomLoop    bool
+	prefetch          *readOnlyPrefetch
 }
 
 type toolCallAction int
@@ -193,6 +196,25 @@ func (t *taskRun) isDeferredOrEagerTool(name string) bool {
 	}
 	_, ok := t.eagerSchemas[name]
 	return ok
+}
+
+func (t *taskRun) isDeferredTool(name string) bool {
+	t.ensureToolIndex()
+	_, ok := t.deferredSchemas[name]
+	return ok
+}
+
+// denyUnloadedTool rejects a deferred tool that tool_search had not loaded
+// when the current request started, before hooks, approval or execution.
+// keyName/keyArgs identify the target for progress/audit; tc is the wire
+// call (direct name, or the tool_call proxy envelope) the denial answers.
+func (t *taskRun) denyUnloadedTool(tc llm.ToolCall, keyName, keyArgs string) {
+	obs := fmt.Sprintf("Deferred tool %s has not been loaded via tool_search. Call tool_search first to load its schema, then retry via tool_call in the next request.", keyName)
+	t.denyPolicyTool(tc, keyName, keyArgs, tools.AuditSourcePolicy,
+		"deferred tool not loaded via tool_search",
+		"tool not loaded: "+keyName,
+		obs,
+		fmt.Errorf("deferred tool %s has not been loaded via tool_search", keyName))
 }
 
 func (t *taskRun) validateToolArgs(name, args string) error {
@@ -474,6 +496,21 @@ func (t *taskRun) executeToolCall(assistant *llm.Message, assistantIdx, i int, o
 
 	argsJSON := tc.Function.Arguments
 	if !t.isEagerTool(tc.Function.Name) {
+		// Deferred tools are never on the wire, so a direct call is always
+		// rejected; the guidance differs only in whether tool_search has
+		// already loaded the schema (then tool_call may invoke it).
+		if t.isDeferredTool(tc.Function.Name) {
+			if t.searchedAtRequest[tc.Function.Name] {
+				t.denyPolicyTool(*tc, tc.Function.Name, argsJSON, tools.AuditSourcePolicy,
+					"deferred tool called directly",
+					"tool not offered: "+tc.Function.Name,
+					fmt.Sprintf("Deferred tool %s is loaded but not on the wire tool list. Invoke it via tool_call instead of calling it directly.", tc.Function.Name),
+					fmt.Errorf("deferred tool %s must be invoked via tool_call", tc.Function.Name))
+			} else {
+				t.denyUnloadedTool(*tc, tc.Function.Name, argsJSON)
+			}
+			return toolSkipNext, nil
+		}
 		t.denyPolicyTool(*tc, tc.Function.Name, argsJSON, tools.AuditSourcePolicy,
 			"tool not offered in this turn",
 			"tool not offered: "+tc.Function.Name,
@@ -497,6 +534,14 @@ func (t *taskRun) executeToolCall(assistant *llm.Message, assistantIdx, i int, o
 				"tool not offered: "+targetName,
 				fmt.Sprintf("Deferred tool %s is not available in this turn. Use tool_search to find available tools.", targetName),
 				fmt.Errorf("deferred tool %s not offered in this turn", targetName))
+			return toolSkipNext, nil
+		}
+		// Hard gate: a deferred target is callable only if tool_search had
+		// loaded its schema before this request started. Eager targets are
+		// already on the wire and stay allowed. This runs before mode,
+		// plugin/PreToolUse hooks, approval and execution.
+		if t.isDeferredTool(targetName) && !t.searchedAtRequest[targetName] {
+			t.denyUnloadedTool(*tc, targetName, targetArgs)
 			return toolSkipNext, nil
 		}
 		unwrapped := *tc

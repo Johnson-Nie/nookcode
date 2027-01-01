@@ -61,6 +61,7 @@ func (a *App) ReloadPlugins(ctx context.Context) []error {
 		a.allTools = all
 		a.Cfg.Tools = a.allTools
 		a.Cfg.DeferredTools = deferred
+		a.Cfg.PruneSearchedDeferredTools()
 		if a.baseSystem != "" {
 			a.Cfg.System = a.baseSystem + agent.BuildDeferredDirectory(deferred)
 		}

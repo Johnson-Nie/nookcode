@@ -82,18 +82,24 @@ type Config struct {
 	// key is looked up again, so a later defaultProvider does not retarget it.
 	// ConfigPath is an explicit config file; empty reloads the trust-filtered
 	// global and project files at delegation time.
-	ProviderName   string
-	ConfigPath     string
-	Exec           *tools.Executor
-	Tools          []llm.ToolDef
-	DeferredTools  []llm.ToolDef
-	System         string
-	modeMu         sync.RWMutex
-	Mode           string   // see internal/approvalmode
-	ToolMode       ToolMode // see toolmode.go (default when empty)
-	ContextLimit   int
-	CompactHistory func(context.Context, []llm.Message) (string, llm.Usage, error)
-	OnCompact      func(history []llm.Message, usage llm.Usage, archive string)
+	ProviderName  string
+	ConfigPath    string
+	Exec          *tools.Executor
+	Tools         []llm.ToolDef
+	DeferredTools []llm.ToolDef
+	// searchedDeferred records deferred tools whose schemas tool_search has
+	// returned in this session; the tool_call gate requires membership.
+	// Guarded by searchedMu; cleared by ResetSessionState and pruned when
+	// the deferred registry is rebuilt (ReloadPlugins).
+	searchedMu       sync.Mutex
+	searchedDeferred map[string]bool
+	System           string
+	modeMu           sync.RWMutex
+	Mode             string   // see internal/approvalmode
+	ToolMode         ToolMode // see toolmode.go (default when empty)
+	ContextLimit     int
+	CompactHistory   func(context.Context, []llm.Message) (string, llm.Usage, error)
+	OnCompact        func(history []llm.Message, usage llm.Usage, archive string)
 	// MaxSteps bounds model steps per turn: 0 applies DefaultMaxSteps (50),
 	// positive values set that cap, and negative values disable the cap (unlimited).
 	MaxSteps int
@@ -315,6 +321,9 @@ func (c *Config) ResetCompactThrash() {
 
 // ResetSessionState clears guards and token accounting owned by one session.
 func (c *Config) ResetSessionState() {
+	c.searchedMu.Lock()
+	c.searchedDeferred = nil
+	c.searchedMu.Unlock()
 	c.doomLoop = nil
 	c.worktrees.clear()
 	c.keptWorktrees.removeAll()
