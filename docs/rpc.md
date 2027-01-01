@@ -473,7 +473,11 @@ attempts (one retry), whatever `maxLLMAttempts` says — the budget only
 ever shrinks within a step, so alternating failure classes cannot raise
 it again. Cumulative retry sleep is capped at 3 minutes per step; a
 retry that would exceed it fails with `retry wait budget exceeded`
-instead of sleeping on. A cut-off stream
+instead of sleeping on. The whole turn additionally shares one budget
+across steps: at most one attempt per allowed step plus 40 extra
+attempts (90 provider calls at the default 50-step cap) and 10 minutes
+of cumulative retry sleep, failing with `turn LLM attempt budget
+exceeded` / `turn retry wait budget exceeded` past that. A cut-off stream
 is retried too: the partial reply is discarded first (a `step_discard`
 event tells the GUI to drop it), so streamed text is never duplicated.
 Only a completed message is never replayed: once the done message has

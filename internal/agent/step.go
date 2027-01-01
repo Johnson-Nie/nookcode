@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"nook/internal/llm"
@@ -49,6 +50,100 @@ const connectionRefusedMaxAttempts = 2
 // leaves room for several long hints (or the full default backoff many
 // times over) while failing with a clear error instead of sleeping on.
 const maxRetryWaitPerStep = 3 * time.Minute
+
+// Per-turn retry budget. The per-step caps above reset every step, so a
+// turn whose steps keep failing transiently (or, once empty-reply
+// re-prompting lands, alternating empty replies with transient errors)
+// could multiply them: 50 steps x 20 attempts is 1000 provider calls and
+// 50 x 3m of retry sleep. runTask therefore installs a turnRetryBudget in
+// the turn context, shared by every streamStep in the turn — main steps,
+// in-turn compaction, overflow re-requests and the grace call alike.
+// Calls outside a turn (manual Compact) carry no budget and keep only the
+// per-step caps; delegated workers run their own Run in their own process
+// and get a fresh budget sized by their own step cap.
+//
+// The attempt cap is one attempt per allowed step plus a fixed retry
+// allowance, so a normal 50-step turn (50 attempts, plus a few compaction
+// or grace calls) never approaches it, while retry storms across steps
+// stop at steps+40 total provider calls (90 by default) instead of
+// steps*maxLLMAttempts. The wait cap bounds cumulative retry sleep for
+// the whole turn at 10 minutes. A programmatic MaxSteps < 0 (unlimited
+// steps) installs no turn budget: the caller explicitly opted out of
+// per-turn bounds.
+const (
+	turnRetryAttemptAllowance = 40
+	maxRetryWaitPerTurn       = 10 * time.Minute
+)
+
+// turnAttemptCap is the per-turn provider-attempt cap for this Config, or
+// 0 when steps are unlimited (no turn budget).
+func (c *Config) turnAttemptCap() int {
+	steps, limited := c.EffectiveMaxSteps()
+	if !limited {
+		return 0
+	}
+	return steps + turnRetryAttemptAllowance
+}
+
+type turnRetryBudget struct {
+	mu          sync.Mutex
+	maxAttempts int
+	attempts    int
+	maxWait     time.Duration
+	waited      time.Duration
+}
+
+type turnRetryBudgetKey struct{}
+
+// withTurnRetryBudget returns ctx carrying a fresh per-turn budget. A
+// non-positive maxAttempts installs nothing (unlimited steps).
+func withTurnRetryBudget(ctx context.Context, maxAttempts int) context.Context {
+	if maxAttempts <= 0 {
+		return ctx
+	}
+	b := &turnRetryBudget{maxAttempts: maxAttempts, maxWait: maxRetryWaitPerTurn}
+	return context.WithValue(ctx, turnRetryBudgetKey{}, b)
+}
+
+func turnRetryBudgetFrom(ctx context.Context) *turnRetryBudget {
+	b, _ := ctx.Value(turnRetryBudgetKey{}).(*turnRetryBudget)
+	return b
+}
+
+// claimAttempt records one provider attempt, reporting false when the
+// turn attempt cap is already reached.
+func (b *turnRetryBudget) claimAttempt() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.attempts >= b.maxAttempts {
+		return false
+	}
+	b.attempts++
+	return true
+}
+
+// reserveRetry checks, before sleeping, that the turn budget still has
+// room for the next attempt and for delay more cumulative retry sleep,
+// and reserves the sleep. It returns a short reason when refused.
+func (b *turnRetryBudget) reserveRetry(delay time.Duration) (bool, string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.attempts >= b.maxAttempts {
+		return false, fmt.Sprintf("turn LLM attempt budget exceeded (%d attempts this turn)", b.maxAttempts)
+	}
+	if b.waited+delay > b.maxWait {
+		return false, fmt.Sprintf("turn retry wait budget exceeded (%s of %s already waited this turn, next retry in %s)", b.waited, b.maxWait, delay)
+	}
+	b.waited += delay
+	return true, ""
+}
+
+// refundWait returns a reserved sleep that never happened (cancelled).
+func (b *turnRetryBudget) refundWait(delay time.Duration) {
+	b.mu.Lock()
+	b.waited -= delay
+	b.mu.Unlock()
+}
 
 // maxFailedFixAttempts returns the consecutive-failure budget.
 func (c *Config) maxFailedFixAttempts() int {
@@ -115,7 +210,16 @@ func (c *Config) streamStepWithClient(ctx context.Context, client *llm.Client, o
 	// classes cannot resurrect the full attempt budget.
 	budget := attempts
 	var waited time.Duration
+	turn := turnRetryBudgetFrom(ctx)
 	for attempt := 1; attempt <= attempts; attempt++ {
+		if turn != nil && !turn.claimAttempt() {
+			// A previous step (or compaction) already spent the turn's
+			// attempt allowance; do not call the provider again.
+			if err != nil {
+				return attempt - 1, spent, fmt.Errorf("turn LLM attempt budget exceeded (%d attempts this turn): %w", turn.maxAttempts, err)
+			}
+			return attempt - 1, spent, fmt.Errorf("turn LLM attempt budget exceeded (%d attempts this turn)", turn.maxAttempts)
+		}
 		requestCtx := c.requestContext(ctx, operation, attempt, &spent)
 		outputSeen := false
 		doneSeen := false
@@ -173,8 +277,16 @@ func (c *Config) streamStepWithClient(ctx context.Context, client *llm.Client, o
 		if waited+delay > maxRetryWaitPerStep {
 			return attempt, spent, fmt.Errorf("retry wait budget exceeded (%s of %s already waited this step, next retry in %s): %w", waited, maxRetryWaitPerStep, delay, err)
 		}
+		if turn != nil {
+			if ok, reason := turn.reserveRetry(delay); !ok {
+				return attempt, spent, fmt.Errorf("%s: %w", reason, err)
+			}
+		}
 		c.emit(Event{Kind: EventStepRetry, Text: fmt.Sprintf("%s failed (attempt %d/%d): %v; retrying in %s", operation, attempt, budget, err, delay), RetryAttempt: attempt + 1})
 		if !c.sleep(ctx, delay) {
+			if turn != nil {
+				turn.refundWait(delay)
+			}
 			if ctx.Err() != nil {
 				return attempt, spent, ctx.Err()
 			}

@@ -250,6 +250,16 @@ minutes per step; a retry whose delay would exceed that fails with a
 answering every attempt with a long `Retry-After` cannot park a step for
 ~19 minutes).
 
+Those per-step caps reset every step, so a whole turn also has a shared
+budget: at most one attempt per allowed step plus 40 extra attempts for
+retries and in-turn compaction (90 provider calls total at the default
+50-step cap), and at most 10 minutes of cumulative retry sleep per turn.
+A step that would exceed either fails with a `turn LLM attempt budget
+exceeded` or `turn retry wait budget exceeded` error instead of calling
+or sleeping again. Normal turns (one successful attempt per step) never
+approach these caps. Manual compaction outside a turn and delegated
+workers (which run their own turn) keep their own budgets.
+
 ## Bash output limits
 
 Control how much `bash` output is returned inline to the model (the

@@ -64,6 +64,9 @@ func (c *Config) RunTask(ctx context.Context, history []llm.Message, task string
 }
 
 func (c *Config) runTask(ctx context.Context, history []llm.Message, reviewIntent approvalIntent) (text string, runUsage llm.Usage, runErr error) {
+	// One per-turn retry budget shared by every LLM call in this Run
+	// (steps, in-turn compaction, grace call); see turnRetryBudget.
+	ctx = withTurnRetryBudget(ctx, c.turnAttemptCap())
 	defer func() { c.background = nil }()
 	c.stepID = ""
 	c.persistErr = nil
