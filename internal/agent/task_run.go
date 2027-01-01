@@ -47,6 +47,7 @@ const (
 
 type toolExecOutcome struct {
 	res               tools.ToolResult
+	pendingSearched   *pendingSearched
 	job               *tools.Job
 	humanAnswer       *string
 	subtaskPersistErr error

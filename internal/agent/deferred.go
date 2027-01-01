@@ -70,6 +70,25 @@ func PartitionDeferredTools(all []llm.ToolDef, eagerPatterns []string) (eager, d
 // When coreTools is non-nil, it overrides defaultCoreTools (passing an empty
 // non-nil slice keeps zero built-in core tools eager).
 func PartitionDeferredToolsWithCore(all []llm.ToolDef, coreTools, eagerPatterns []string) (eager, deferred []llm.ToolDef) {
+	// Duplicate names: the last definition wins, matching dispatch
+	// precedence (built-in, then MCP, then plugin — assembly order is
+	// built-in, plugin, MCP, and plugins cannot claim built-in names,
+	// so a plugin/MCP collision resolves to the MCP definition that
+	// Dispatch actually executes). Keeping the first occurrence's
+	// position preserves deterministic ordering.
+	{
+		pos := make(map[string]int, len(all))
+		deduped := make([]llm.ToolDef, 0, len(all))
+		for _, d := range all {
+			if i, dup := pos[d.Function.Name]; dup {
+				deduped[i] = d
+				continue
+			}
+			pos[d.Function.Name] = len(deduped)
+			deduped = append(deduped, d)
+		}
+		all = deduped
+	}
 	for _, d := range all {
 		name := d.Function.Name
 		if name == tools.ToolSearchTool || name == tools.ToolCallTool {
@@ -154,22 +173,39 @@ type toolSearchArgs struct {
 	Limit int    `json:"limit"`
 }
 
-func (c *Config) searchDeferredTools(argsJSON string) (tools.ToolResult, error) {
+// pendingSearched carries a tool_search result's schemas until result
+// hooks have run. Recording is deferred to commitSearched so a hook
+// that redacts the search output cannot leave tools unlocked whose
+// schemas the model never saw, and the captured registry generation
+// discards the record if a reload cleared the searched set meanwhile.
+type pendingSearched struct {
+	gen     uint64
+	entries []pendingSearchedEntry
+}
+
+type pendingSearchedEntry struct {
+	name string
+	// rendered is the schema entry exactly as it appears in the
+	// search result text; commit requires it to survive hooks.
+	rendered string
+}
+
+func (c *Config) searchDeferredTools(argsJSON string) (tools.ToolResult, *pendingSearched, error) {
 	var args toolSearchArgs
 	if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
-		return tools.ToolResult{}, fmt.Errorf("invalid tool_search arguments: %w", err)
+		return tools.ToolResult{}, nil, fmt.Errorf("invalid tool_search arguments: %w", err)
 	}
 	query := strings.ToLower(strings.TrimSpace(args.Query))
 	if query == "" {
-		return tools.ToolResult{}, fmt.Errorf("query is required")
+		return tools.ToolResult{}, nil, fmt.Errorf("query is required")
 	}
 	limit := args.Limit
 	if limit <= 0 {
 		limit = 5
 	}
-	// Hold toolsMu across the scan and the searched-set record so a
-	// concurrent registry replacement (ReloadPlugins) cannot clear the
-	// set between reading the old schemas and recording them.
+	// Hold toolsMu across the scan so the schemas and the captured
+	// registry generation are consistent; recording happens later in
+	// commitSearched, after result hooks.
 	c.toolsMu.Lock()
 	defer c.toolsMu.Unlock()
 	if limit > 20 {
@@ -182,6 +218,7 @@ func (c *Config) searchDeferredTools(argsJSON string) (tools.ToolResult, error) 
 		score int
 	}
 	var matches []scored
+	matchPos := make(map[string]int)
 	for _, d := range c.DeferredTools {
 		nameLower := strings.ToLower(d.Function.Name)
 		descLower := strings.ToLower(d.Function.Description)
@@ -203,7 +240,14 @@ func (c *Config) searchDeferredTools(argsJSON string) (tools.ToolResult, error) 
 			}
 		}
 		if score > 0 {
-			matches = append(matches, scored{def: d, score: score})
+			// Duplicate deferred names: last definition wins, as in
+			// PartitionDeferredToolsWithCore and the schema index.
+			if i, dup := matchPos[d.Function.Name]; dup {
+				matches[i] = scored{def: d, score: score}
+			} else {
+				matchPos[d.Function.Name] = len(matches)
+				matches = append(matches, scored{def: d, score: score})
+			}
 		}
 	}
 	slices.SortStableFunc(matches, func(a, b scored) int {
@@ -213,7 +257,7 @@ func (c *Config) searchDeferredTools(argsJSON string) (tools.ToolResult, error) 
 		return strings.Compare(a.def.Function.Name, b.def.Function.Name)
 	})
 	if len(matches) == 0 {
-		return tools.ToolResult{Text: fmt.Sprintf("No deferred tools matched %q.", args.Query)}, nil
+		return tools.ToolResult{Text: fmt.Sprintf("No deferred tools matched %q.", args.Query)}, nil, nil
 	}
 	if len(matches) > limit {
 		matches = matches[:limit]
@@ -243,7 +287,7 @@ func (c *Config) searchDeferredTools(argsJSON string) (tools.ToolResult, error) 
 		}
 		candidate, err := json.MarshalIndent(append(slices.Clone(out), entry), "", "  ")
 		if err != nil {
-			return tools.ToolResult{}, err
+			return tools.ToolResult{}, nil, err
 		}
 		if len(candidate) > budget {
 			omitted = len(matches) - i
@@ -253,20 +297,51 @@ func (c *Config) searchDeferredTools(argsJSON string) (tools.ToolResult, error) 
 		raw = candidate
 	}
 	if len(out) == 0 {
-		return tools.ToolResult{Text: fmt.Sprintf("The matching deferred tool schema exceeds the %d-character tool-result limit and was not loaded; it remains gated. Narrow the query or reduce the tool description/schema size.", toolResultMaxChars)}, nil
+		return tools.ToolResult{Text: fmt.Sprintf("The matching deferred tool schema exceeds the %d-character tool-result limit and was not loaded; it remains gated. Narrow the query or reduce the tool description/schema size.", toolResultMaxChars)}, nil, nil
 	}
 	// Only names whose schemas were actually returned count as searched;
-	// matches cut by limit or by the size budget stay gated.
-	names := make([]string, len(out))
-	for i, entry := range out {
-		names[i] = entry.Name
+	// matches cut by limit or by the size budget stay gated. Recording
+	// is deferred to commitSearched (after result hooks).
+	pending := &pendingSearched{gen: c.registryGen}
+	for _, entry := range out {
+		rendered, err := json.MarshalIndent(entry, "  ", "  ")
+		if err != nil {
+			return tools.ToolResult{}, nil, err
+		}
+		pending.entries = append(pending.entries, pendingSearchedEntry{
+			name:     entry.Name,
+			rendered: "  " + string(rendered),
+		})
 	}
-	c.recordSearchedDeferredLocked(names)
 	text := string(raw)
 	if omitted > 0 {
 		text += fmt.Sprintf("\n\n... and %d more matching deferred tools omitted to fit the tool-result limit; search a more specific query to load them.", omitted)
 	}
-	return tools.ToolResult{Text: text}, nil
+	return tools.ToolResult{Text: text}, pending, nil
+}
+
+// commitSearched records a tool_search result's schemas as searched,
+// after result hooks produced the final observation. Entries whose
+// rendered schema no longer appears verbatim in the observation (a
+// hook redacted or rewrote it) stay gated, and a registry generation
+// change since the search (reload/reset/MCP drift) discards the whole
+// record so stale schemas cannot be resurrected.
+func (c *Config) commitSearched(pending *pendingSearched, observation string) {
+	if pending == nil || len(pending.entries) == 0 {
+		return
+	}
+	c.toolsMu.Lock()
+	defer c.toolsMu.Unlock()
+	if pending.gen != c.registryGen {
+		return
+	}
+	var names []string
+	for _, e := range pending.entries {
+		if strings.Contains(observation, e.rendered) {
+			names = append(names, e.name)
+		}
+	}
+	c.recordSearchedDeferredLocked(names)
 }
 
 // recordSearchedDeferred marks deferred tools whose schemas tool_search

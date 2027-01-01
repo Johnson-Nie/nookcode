@@ -106,7 +106,11 @@ func (t *taskRun) validateToolArgs(name, args string) error {
 // has already loaded the schema (then tool_call may invoke it). It
 // reports whether the call was a deferred tool and has been denied.
 func (t *taskRun) denyDirectDeferredTool(tc llm.ToolCall, argsJSON string) bool {
-	if !t.isDeferredTool(tc.Function.Name) {
+	t.c.syncMCPToolRegistry()
+	// A name present in both partitions (duplicate registration) is
+	// eager: its schema is on the wire, so direct and proxy calls are
+	// both allowed, consistently.
+	if t.isEagerTool(tc.Function.Name) || !t.isDeferredTool(tc.Function.Name) {
 		return false
 	}
 	if t.searchedAtRequest[tc.Function.Name] && t.c.isSearchedDeferred(tc.Function.Name) {
@@ -127,10 +131,13 @@ func (t *taskRun) denyDirectDeferredTool(tc llm.ToolCall, argsJSON string) bool 
 // allowed. It runs before mode, plugin/PreToolUse hooks, approval and
 // execution, and reports whether the call has been denied.
 func (t *taskRun) denyUnloadedProxyTarget(tc llm.ToolCall, targetName, targetArgs string) bool {
+	t.c.syncMCPToolRegistry()
 	// Both checks matter: the request snapshot stops search+call in one
 	// response, and the live set stops a call whose schema was searched
 	// before a mid-turn reload replaced the registry (which clears it).
-	if t.isDeferredTool(targetName) && !(t.searchedAtRequest[targetName] && t.c.isSearchedDeferred(targetName)) {
+	// A name in both partitions is eager (schema on the wire) and is
+	// allowed, matching the direct-call path.
+	if !t.isEagerTool(targetName) && t.isDeferredTool(targetName) && !(t.searchedAtRequest[targetName] && t.c.isSearchedDeferred(targetName)) {
 		t.denyUnloadedTool(tc, targetName, targetArgs)
 		return true
 	}

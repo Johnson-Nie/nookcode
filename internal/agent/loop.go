@@ -158,6 +158,7 @@ func (c *Config) runTask(ctx context.Context, history []llm.Message, reviewInten
 		// Capture the searched-deferred set at request start so the gate
 		// judges this response against schemas the model had already seen,
 		// not ones a tool_search in the same response is about to return.
+		c.syncMCPToolRegistry()
 		t.searchedAtRequest = c.searchedDeferredSnapshot()
 		result, apiMsgs, msgsAfterStep, compacted, err := c.streamTurnStep(ctx, t.msgs, t.promptView(), t.guidance, &t.total)
 		if compacted || len(msgsAfterStep) != len(t.msgs) {

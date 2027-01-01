@@ -79,7 +79,7 @@ func (t *taskRun) dispatchTool(toolCtx context.Context, tc *llm.ToolCall, argsJS
 	var o toolExecOutcome
 	switch tc.Function.Name {
 	case tools.ToolSearchTool:
-		o.res, o.err = t.c.searchDeferredTools(argsJSON)
+		o.res, o.pendingSearched, o.err = t.c.searchDeferredTools(argsJSON)
 	case tools.DelegateTool:
 		o.res, o.background, o.promoted, o.subtaskPersistErr, o.err = t.c.delegate(toolCtx, inv, argsJSON, t.reviewIntent, &t.total)
 	case tools.MessageParentTool:
@@ -181,6 +181,12 @@ func (t *taskRun) recordToolOutcome(tc *llm.ToolCall, argsJSON, guardArgs, callK
 	}
 	if isStop {
 		obs = capText(obs, 1024)
+	}
+	// Record searched schemas only now that result hooks have produced
+	// the final observation: a hook that redacted the tool_search
+	// output leaves those tools gated.
+	if err == nil {
+		t.c.commitSearched(o.pendingSearched, obs)
 	}
 
 	if o.job == nil {

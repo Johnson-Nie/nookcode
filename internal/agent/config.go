@@ -98,13 +98,19 @@ type Config struct {
 	// searched again.
 	toolsMu          sync.Mutex
 	searchedDeferred map[string]bool
-	System           string
-	modeMu           sync.RWMutex
-	Mode             string   // see internal/approvalmode
-	ToolMode         ToolMode // see toolmode.go (default when empty)
-	ContextLimit     int
-	CompactHistory   func(context.Context, []llm.Message) (string, llm.Usage, error)
-	OnCompact        func(history []llm.Message, usage llm.Usage, archive string)
+	// registryGen increments whenever the searched set is cleared by a
+	// registry replacement, session reset or MCP schema drift. A
+	// tool_search captures it and only records searched names after
+	// result hooks run, if the generation is unchanged.
+	registryGen    uint64
+	mcpToolNames   map[string]bool
+	System         string
+	modeMu         sync.RWMutex
+	Mode           string   // see internal/approvalmode
+	ToolMode       ToolMode // see toolmode.go (default when empty)
+	ContextLimit   int
+	CompactHistory func(context.Context, []llm.Message) (string, llm.Usage, error)
+	OnCompact      func(history []llm.Message, usage llm.Usage, archive string)
 	// MaxSteps bounds model steps per turn: 0 applies DefaultMaxSteps (50),
 	// positive values set that cap, and negative values disable the cap (unlimited).
 	MaxSteps int
@@ -328,6 +334,7 @@ func (c *Config) ResetCompactThrash() {
 func (c *Config) ResetSessionState() {
 	c.toolsMu.Lock()
 	c.searchedDeferred = nil
+	c.registryGen++
 	c.toolsMu.Unlock()
 	c.doomLoop = nil
 	c.worktrees.clear()

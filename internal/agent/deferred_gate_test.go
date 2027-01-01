@@ -118,8 +118,10 @@ func TestSearchedDeferredLimitReloadClearAndReset(t *testing.T) {
 		llm.Tool("mcp__a__one", "First demo tool.", `{"type":"object"}`),
 		llm.Tool("mcp__a__two", "Second demo tool.", `{"type":"object"}`),
 	}}
-	if _, err := c.searchDeferredTools(`{"query":"demo","limit":1}`); err != nil {
+	if res, pending, err := c.searchDeferredTools(`{"query":"demo","limit":1}`); err != nil {
 		t.Fatal(err)
+	} else {
+		c.commitSearched(pending, res.Text)
 	}
 	snap := c.searchedDeferredSnapshot()
 	if len(snap) != 1 {
@@ -197,7 +199,8 @@ func TestToolRegistryReloadConcurrentWithSearchAndGate(t *testing.T) {
 				case 0:
 					c.ReplaceToolRegistry(nil, mk("Echo demo, reloaded."), "")
 				case 1:
-					_, _ = c.searchDeferredTools(`{"query":"echo","limit":1}`)
+					res, pending, _ := c.searchDeferredTools(`{"query":"echo","limit":1}`)
+					c.commitSearched(pending, res.Text)
 				case 2:
 					_ = tr.isDeferredTool("mcp__demo__echo")
 					_ = c.isSearchedDeferred("mcp__demo__echo")
@@ -227,7 +230,8 @@ func TestToolSearchResultSizeCapOnlyRecordsVisibleSchemas(t *testing.T) {
 			"demo "+strings.Repeat("x", 4000), `{"type":"object"}`))
 	}
 	c := &Config{DeferredTools: defs}
-	res, err := c.searchDeferredTools(`{"query":"demo","limit":20}`)
+	res, pending, err := c.searchDeferredTools(`{"query":"demo","limit":20}`)
+	c.commitSearched(pending, res.Text)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,8 +266,10 @@ func TestToolSearchResultSizeCapOnlyRecordsVisibleSchemas(t *testing.T) {
 		t.Fatalf("omitted tool %s was recorded as searched", omitted)
 	}
 	// A specific search loads it.
-	if _, err := c.searchDeferredTools(fmt.Sprintf(`{"query":%q}`, omitted)); err != nil {
+	if res, pending, err := c.searchDeferredTools(fmt.Sprintf(`{"query":%q}`, omitted)); err != nil {
 		t.Fatal(err)
+	} else {
+		c.commitSearched(pending, res.Text)
 	}
 	if !c.isSearchedDeferred(omitted) {
 		t.Fatalf("specific search did not record %s", omitted)
