@@ -273,3 +273,62 @@ func TestPromptIndexMinimumBlockBoundary(t *testing.T) {
 		t.Fatalf("entry missing at full budget:\n%s", idx)
 	}
 }
+
+// Distinct tags that truncate to the same shown form must not silently
+// disappear: the +N marker counts distinct escaped tags not represented,
+// including one hidden behind an identical truncated rendering.
+func TestPromptIndexTagCountAfterTruncationCollision(t *testing.T) {
+	store := memory.OpenAt(t.TempDir(), t.TempDir())
+	longA := strings.Repeat("a", 48) + "1-first"
+	longB := strings.Repeat("a", 48) + "2-second"
+	tags := []string{longA, longB, "b1", "b2", "b3", "b4", "b5", "b6", "b7", "b8"}
+	if _, err := store.Save(memory.ScopeProject, "k", "v", tags); err != nil {
+		t.Fatal(err)
+	}
+	idx := store.PromptIndex(4096)
+	// 10 distinct tags; shown: the truncated long form plus b1..b7 (8 cap).
+	// Not represented: longB (same truncated form as longA) and b8, so +2.
+	want := "[" + strings.Repeat("a", 48) + "..., b1, b2, b3, b4, b5, b6, b7, +2]"
+	if !strings.Contains(idx, want) {
+		t.Fatalf("tag rendering missing %q:\n%s", want, idx)
+	}
+	if strings.Contains(idx, "+1]") || strings.Contains(idx, "b8") {
+		t.Fatalf("tag count undercounted or overflow tag shown:\n%s", idx)
+	}
+}
+
+// Tag truncation never splits an entity escape or a UTF-8 rune at the
+// 48-byte boundary, and keeps an entity that fits exactly.
+func TestPromptIndexTagTruncationBoundaries(t *testing.T) {
+	store := memory.OpenAt(t.TempDir(), t.TempDir())
+	// Escaped: 45 a's + &lt; + bbbb — the entity straddles byte 48, so it
+	// is dropped whole rather than split.
+	if _, err := store.Save(memory.ScopeProject, "a-entity-split", "v",
+		[]string{strings.Repeat("a", 45) + "<bbbb"}); err != nil {
+		t.Fatal(err)
+	}
+	// Escaped: 44 a's + &lt; ends exactly at byte 48 and is kept.
+	if _, err := store.Save(memory.ScopeProject, "b-entity-exact", "v",
+		[]string{strings.Repeat("a", 44) + "<bbbb"}); err != nil {
+		t.Fatal(err)
+	}
+	// 47 a's + é (2 bytes) + zzzz: the rune straddles byte 48 and is
+	// dropped whole, leaving valid UTF-8.
+	if _, err := store.Save(memory.ScopeProject, "c-rune-split", "v",
+		[]string{strings.Repeat("a", 47) + "ézzzz"}); err != nil {
+		t.Fatal(err)
+	}
+	idx := store.PromptIndex(4096)
+	for _, want := range []string{
+		"[" + strings.Repeat("a", 45) + "...]",
+		"[" + strings.Repeat("a", 44) + "&lt;...]",
+		"[" + strings.Repeat("a", 47) + "...]",
+	} {
+		if !strings.Contains(idx, want) {
+			t.Fatalf("PromptIndex missing %q:\n%s", want, idx)
+		}
+	}
+	if strings.Contains(idx, "&l...") || strings.Contains(idx, "é") {
+		t.Fatalf("truncation split an entity or rune:\n%s", idx)
+	}
+}

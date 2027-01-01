@@ -197,12 +197,26 @@ func TestPromptIndexDeterministicAcrossUpdatedAtOrder(t *testing.T) {
 		pos = next
 	}
 
-	// Pick a budget that fits the first 2 project entries and omits the 2 global entries.
-	smallBudget := 430
+	// Pick a budget that fits the first 2 project entries and omits the 2
+	// global entries, pinning skip-path determinism: header (275) + project
+	// header (40) + two 80-byte project lines + omitted/footer reserve (68)
+	// needs 543; the first global chunk would need 658. At 560 exactly the
+	// project lines render and both global entries are omitted.
+	smallBudget := 560
 	truncA := storeA.PromptIndex(smallBudget)
 	truncB := storeB.PromptIndex(smallBudget)
-	if !strings.Contains(truncA, "more memories") {
-		t.Fatalf("expected truncated PromptIndex at budget=%d, got len=%d:\n%s", smallBudget, len(truncA), truncA)
+	for _, line := range wantLines[:2] {
+		if !strings.Contains(truncA, line) {
+			t.Fatalf("truncated PromptIndex at budget=%d missing project line %q (len=%d):\n%s", smallBudget, line, len(truncA), truncA)
+		}
+	}
+	for _, line := range wantLines[2:] {
+		if strings.Contains(truncA, line) {
+			t.Fatalf("truncated PromptIndex at budget=%d should omit global line %q:\n%s", smallBudget, line, truncA)
+		}
+	}
+	if !strings.Contains(truncA, "- ... (2 more memories; use memory search/list)") {
+		t.Fatalf("expected 2 omitted memories at budget=%d, got len=%d:\n%s", smallBudget, len(truncA), truncA)
 	}
 	if truncA != truncB {
 		t.Fatalf("truncated PromptIndex differs across stores:\n--- A ---\n%s\n--- B ---\n%s", truncA, truncB)
