@@ -23,6 +23,10 @@ func scopeRank(scope string) int {
 // PromptIndex renders a compact, bounded memory index suitable for automatic
 // system prompt injection, including both project and global memories.
 // Returns "" when no memories are stored or maxBytes cannot hold the block.
+//
+// Production callers must use PromptIndexForTrust instead: this variant
+// injects project memories unconditionally and exists for tests and
+// already-trusted contexts only.
 func (s *Store) PromptIndex(maxBytes int) string {
 	return s.promptIndex(maxBytes, true)
 }
