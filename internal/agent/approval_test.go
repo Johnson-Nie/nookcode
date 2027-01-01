@@ -562,6 +562,17 @@ func TestMemoryApprovalByAction(t *testing.T) {
 		{"unknown action", `{"action":"wipe"}`, true},
 		{"malformed json", `{"action":`, true},
 		{"action wrong type", `{"action":1}`, true},
+		// Parse-consistency pins: approval and dispatch both json.Unmarshal
+		// into a struct, so these edges must resolve the same way in both.
+		{"save scope all", `{"action":"save","scope":"all","key":"k","content":"v"}`, true},
+		{"duplicate action get then save", `{"action":"get","action":"save","key":"k","content":"v"}`, true},
+		{"duplicate action save then get", `{"action":"save","action":"get","key":"k"}`, false},
+		{"capitalized Action save", `{"Action":"save","key":"k","content":"v"}`, true},
+		{"capitalized Action get", `{"Action":"get","key":"k"}`, false},
+		{"unicode-escaped save", `{"action":"s\u0061ve","key":"k","content":"v"}`, true},
+		{"unicode-escaped get", `{"action":"g\u0065t","key":"k"}`, false},
+		{"action null", `{"action":null,"key":"k"}`, true},
+		{"trailing garbage", `{"action":"get","key":"k"} garbage`, true},
 	}
 	for _, tc := range cases {
 		req := ApprovalRequest{ToolName: tools.MemoryTool, Arguments: tc.args}
