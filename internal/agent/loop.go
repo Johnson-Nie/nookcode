@@ -17,14 +17,12 @@ import (
 func ToolDefs() []llm.ToolDef { return tools.Defs() }
 
 func (c *Config) validateArgs(name, args string) error {
-	for _, def := range c.eagerTools() {
-		if def.Function.Name == name {
-			return toolargs.Validate(def.Function.Parameters, args)
-		}
-	}
-	for _, def := range c.deferredTools() {
-		if def.Function.Name == name {
-			return toolargs.Validate(def.Function.Parameters, args)
+	eager, deferred := c.toolLists()
+	for _, defs := range [][]llm.ToolDef{eager, deferred} {
+		for _, def := range defs {
+			if def.Function.Name == name {
+				return toolargs.Validate(def.Function.Parameters, args)
+			}
 		}
 	}
 	return fmt.Errorf("tool %s not offered in this turn", name)
