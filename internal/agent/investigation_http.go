@@ -139,7 +139,7 @@ func relayProviderPost(ctx context.Context, client *llm.Client, id string, post 
 		case err != nil && err != io.EOF:
 			end.Error = err.Error()
 			end.Retryable = llm.IsRetryable(err)
-			end.DNSNotFound = llm.IsDNSNotFound(err)
+			end.DNSNotFound = llm.IsDNSFailure(err)
 			end.ConnectionRefused = llm.IsConnectionRefused(err)
 		}
 		send(end)

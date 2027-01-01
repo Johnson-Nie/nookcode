@@ -2,6 +2,9 @@ package llm
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -25,8 +28,19 @@ type APIError struct {
 	RetryAfter time.Duration
 }
 
+// maxAPIErrorBodyBytes bounds how much of a non-2xx response body is kept
+// for classification. It used to be 4KiB, which let a quota needle placed
+// after a long preamble escape the quota gate and burn the retry budget;
+// 64KiB still bounds memory while covering realistic provider payloads.
+// Error() truncates for display so logs do not carry the whole body.
+const maxAPIErrorBodyBytes = 64 << 10
+
 func (e *APIError) Error() string {
-	return fmt.Sprintf("LLM API %s: %s", e.Status, e.Body)
+	body := e.Body
+	if len(body) > 4<<10 {
+		body = body[:4<<10] + "…(truncated)"
+	}
+	return fmt.Sprintf("LLM API %s: %s", e.Status, body)
 }
 
 // RetryableTransportError retains a supervisor transport's retry decision
@@ -65,6 +79,59 @@ func IsDNSNotFound(err error) bool {
 	}
 	var transport DNSNotFoundTransportError
 	return errors.As(err, &transport)
+}
+
+// IsDNSFailure reports any name-resolution failure, not only NXDOMAIN.
+// Temporary resolver failures (SERVFAIL, resolver timeout) can recover, so
+// they stay retryable, but agent.streamStep bounds them with the same small
+// budget as not-found instead of the full attempt budget: a broken resolver
+// configuration will not fix itself inside one step.
+func IsDNSFailure(err error) bool {
+	if err == nil {
+		return false
+	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		return true
+	}
+	var transport DNSNotFoundTransportError
+	return errors.As(err, &transport)
+}
+
+// isPermanentTransportError identifies transport failures that retrying
+// cannot fix: TLS certificate/hostname verification, a peer that does not
+// speak TLS, TLS alerts, and malformed/unsupported URLs. These used to fall
+// into the blanket url.Error/net.Error retryable bucket and burn the whole
+// attempt budget on a dead key equivalent. Classification is by typed
+// error only, never message text, except the stdlib's untyped
+// "unsupported protocol scheme" url.Error.
+func isPermanentTransportError(err error) bool {
+	var hostErr x509.HostnameError
+	var authErr x509.UnknownAuthorityError
+	var invalidErr x509.CertificateInvalidError
+	var constraintErr x509.ConstraintViolationError
+	var insecureErr x509.InsecureAlgorithmError
+	var rootsErr x509.SystemRootsError
+	var unhandledErr x509.UnhandledCriticalExtension
+	var verifyErr *tls.CertificateVerificationError
+	var recordErr tls.RecordHeaderError
+	var alertErr tls.AlertError
+	var escapeErr url.EscapeError
+	var invalidHostErr url.InvalidHostError
+	if errors.As(err, &hostErr) || errors.As(err, &authErr) ||
+		errors.As(err, &invalidErr) || errors.As(err, &constraintErr) ||
+		errors.As(err, &insecureErr) || errors.As(err, &rootsErr) ||
+		errors.As(err, &unhandledErr) || errors.As(err, &verifyErr) ||
+		errors.As(err, &recordErr) || errors.As(err, &alertErr) ||
+		errors.As(err, &escapeErr) || errors.As(err, &invalidHostErr) {
+		return true
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) && urlErr.Err != nil &&
+		strings.HasPrefix(urlErr.Err.Error(), "unsupported protocol scheme") {
+		return true
+	}
+	return false
 }
 
 // maxRetryAfterHint clamps provider retry hints before they are converted
@@ -146,19 +213,142 @@ func retryAfterHeaders(h http.Header) time.Duration {
 // StreamError still matches; an explicit 5xx status does not. Keeping this
 // in the quota gate covers every needle, instead of duplicating quota codes
 // in StreamError.retryable.
+var quotaNeedles = []string{
+	"insufficient_quota", "insufficient-quota", "insufficient quota",
+	"billing_hard_limit_reached", "credit balance",
+	"insufficient balance",
+	"额度已用完", "额度不足", "余额不足",
+}
+
+// providerErrorFields is the structured part of a provider error payload:
+// {"error": {"code": ..., "type": ..., "message": ...}} (OpenAI/Anthropic),
+// {"error": {"status": ..., "message": ...}} (Gemini), or the same fields at
+// top level. Code may be numeric in some payloads; it is kept as text.
+type providerErrorFields struct {
+	Code, Type, Message string
+}
+
+func parseProviderErrorFields(body string) (providerErrorFields, bool) {
+	var raw struct {
+		Error   json.RawMessage `json:"error"`
+		Code    json.RawMessage `json:"code"`
+		Type    string          `json:"type"`
+		Status  string          `json:"status"`
+		Message string          `json:"message"`
+	}
+	if json.Unmarshal([]byte(body), &raw) != nil {
+		return providerErrorFields{}, false
+	}
+	fields := providerErrorFields{Type: raw.Type, Message: raw.Message}
+	if fields.Type == "" {
+		fields.Type = raw.Status
+	}
+	fields.Code = rawCodeText(raw.Code)
+	if len(raw.Error) > 0 {
+		var inner struct {
+			Code    json.RawMessage `json:"code"`
+			Type    string          `json:"type"`
+			Status  string          `json:"status"`
+			Message string          `json:"message"`
+		}
+		if json.Unmarshal(raw.Error, &inner) == nil {
+			if c := rawCodeText(inner.Code); c != "" {
+				fields.Code = c
+			}
+			if inner.Type != "" {
+				fields.Type = inner.Type
+			} else if inner.Status != "" && fields.Type == "" {
+				fields.Type = inner.Status
+			}
+			if inner.Message != "" {
+				fields.Message = inner.Message
+			}
+		} else {
+			var msg string
+			if json.Unmarshal(raw.Error, &msg) == nil && fields.Message == "" {
+				fields.Message = msg
+			}
+		}
+	}
+	if fields.Code == "" && fields.Type == "" && fields.Message == "" {
+		return providerErrorFields{}, false
+	}
+	return fields, true
+}
+
+func rawCodeText(raw json.RawMessage) string {
+	if len(raw) == 0 || string(raw) == "null" {
+		return ""
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	return string(raw)
+}
+
+// quotaFieldMatch reports whether a structured code/type value itself names
+// hard quota exhaustion.
+func quotaFieldMatch(value string) bool {
+	value = normalizeQuotaText(strings.TrimSpace(value))
+	for _, needle := range quotaNeedles {
+		if value == needle {
+			return true
+		}
+	}
+	return false
+}
+
+// containsQuotaNeedle is the substring fallback for unstructured text. An
+// occurrence immediately negated ("not insufficient_quota, just slow
+// down") does not count; a later unnegated occurrence still does.
+func containsQuotaNeedle(text string) bool {
+	text = normalizeQuotaText(text)
+	for _, needle := range quotaNeedles {
+		for start := 0; ; {
+			i := strings.Index(text[start:], needle)
+			if i < 0 {
+				break
+			}
+			i += start
+			if !negatedAt(text, i) {
+				return true
+			}
+			start = i + len(needle)
+		}
+	}
+	return false
+}
+
+func negatedAt(text string, i int) bool {
+	window := text[max(0, i-24):i]
+	for _, neg := range []string{"not ", "n't ", "no ", "never ", "isnt ", "isn't ", "不是", "并非", "並非"} {
+		if strings.Contains(window, neg) {
+			return true
+		}
+	}
+	return false
+}
+
 func isQuotaExhausted(err error) bool {
 	if err == nil {
 		return false
 	}
 	var status int
-	var text string
+	var fields providerErrorFields
+	var structured bool
+	var rawText string
 	var api *APIError
 	var stream *StreamError
 	switch {
 	case errors.As(err, &api):
-		status, text = api.StatusCode, api.Body
+		status, rawText = api.StatusCode, api.Body
+		fields, structured = parseProviderErrorFields(api.Body)
 	case errors.As(err, &stream):
-		status, text = stream.StatusCode, stream.Type+" "+stream.Code+" "+stream.Message
+		status = stream.StatusCode
+		fields = providerErrorFields{Code: stream.Code, Type: stream.Type, Message: stream.Message}
+		structured = fields.Code != "" || fields.Type != ""
+		rawText = stream.Message
 	default:
 		return false
 	}
@@ -171,12 +361,51 @@ func isQuotaExhausted(err error) bool {
 	default:
 		return false
 	}
-	text = normalizeQuotaText(text)
+	if structured {
+		if quotaFieldMatch(fields.Code) || quotaFieldMatch(fields.Type) {
+			return true
+		}
+		// A structured non-quota code is authoritative: a transient
+		// rate_limit_exceeded whose message merely quotes or negates
+		// quota wording must not be killed. With no code, the message
+		// is all there is (e.g. type rate_limit_error + "Credit
+		// balance is too low"), so fall through to the needle scan.
+		if strings.TrimSpace(fields.Code) != "" {
+			return false
+		}
+		return containsQuotaNeedle(fields.Message)
+	}
+	return containsQuotaNeedle(rawText)
+}
+
+// isAuthFailure identifies a dead key / permission rejection on a 403.
+// Ordinary 403s stay retryable (gateway/WAF waves recover, and a
+// Retry-After hint means the provider itself asked for a retry), but a
+// structured authentication/permission code or explicit auth wording will
+// not heal inside a backoff window. 401 is already never retryable.
+func isAuthFailure(api *APIError) bool {
+	if api.StatusCode != 403 || api.RetryAfter > 0 {
+		return false
+	}
+	fields, structured := parseProviderErrorFields(api.Body)
+	if structured {
+		for _, v := range []string{fields.Code, fields.Type} {
+			switch normalizeQuotaText(strings.TrimSpace(v)) {
+			case "invalid_api_key", "invalid-api-key", "authentication_error",
+				"permission_error", "unauthorized", "unauthenticated",
+				"permission_denied", "access_denied", "forbidden":
+				return true
+			}
+		}
+		if strings.TrimSpace(fields.Code) != "" {
+			return false
+		}
+	}
+	text := normalizeQuotaText(api.Body)
 	for _, needle := range []string{
-		"insufficient_quota", "insufficient-quota", "insufficient quota",
-		"billing_hard_limit_reached", "credit balance",
-		"insufficient balance",
-		"额度已用完", "额度不足", "余额不足",
+		"invalid api key", "incorrect api key", "invalid_api_key",
+		"authentication failed", "authentication_error", "unauthorized",
+		"permission denied", "access denied", "permission_error",
 	} {
 		if strings.Contains(text, needle) {
 			return true
@@ -279,10 +508,16 @@ func IsRetryable(err error) bool {
 	}
 	var api *APIError
 	if errors.As(err, &api) {
+		if isAuthFailure(api) {
+			return false
+		}
 		switch api.StatusCode {
 		case 403, 408, 429, 500, 502, 503, 504, 529:
 			return true
 		}
+		return false
+	}
+	if isPermanentTransportError(err) {
 		return false
 	}
 	var urlErr *url.Error

@@ -296,3 +296,20 @@ func TestMaxLLMAttemptsClampsProgrammaticValue(t *testing.T) {
 		t.Fatalf("maxLLMAttempts(0) = %d, want default 4", got)
 	}
 }
+
+func TestStreamStepBoundsTemporaryDNSRetries(t *testing.T) {
+	dnsErr := &net.DNSError{Err: "server misbehaving", Name: "api.example.invalid", IsTemporary: true}
+	var calls atomic.Int32
+	c := &Config{
+		Client: fakeBudgetClient(testRoundTripper(func(*http.Request) (*http.Response, error) {
+			calls.Add(1)
+			return nil, dnsErr
+		})),
+		MaxLLMAttempts: 20,
+		Sleep:          func(_ context.Context, d time.Duration) bool { return true },
+	}
+	attempts, _, err := c.streamStep(context.Background(), "LLM call", 0, []llm.Message{{Role: "user", Content: "hi"}}, nil, nil, nil, nil, nil)
+	if err == nil || attempts != dnsNotFoundMaxAttempts || calls.Load() != int32(dnsNotFoundMaxAttempts) {
+		t.Fatalf("temporary DNS attempts=%d calls=%d err=%v, want bounded at %d", attempts, calls.Load(), err, dnsNotFoundMaxAttempts)
+	}
+}

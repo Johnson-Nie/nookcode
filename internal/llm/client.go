@@ -342,7 +342,7 @@ func (c *Client) doPostHeaders(ctx context.Context, body []byte, headers map[str
 	traceResponseHeaders(ctx, resp)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		defer resp.Body.Close()
-		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, maxAPIErrorBodyBytes))
 		cancel()
 		return nil, nil, &APIError{
 			StatusCode: resp.StatusCode,

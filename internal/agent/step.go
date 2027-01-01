@@ -146,7 +146,7 @@ func (c *Config) streamStepWithClient(ctx context.Context, client *llm.Client, o
 			return attempt, spent, nil
 		}
 		contextOverflow := llm.IsContextLengthExceeded(err)
-		if llm.IsDNSNotFound(err) {
+		if llm.IsDNSFailure(err) {
 			budget = min(budget, dnsNotFoundMaxAttempts)
 		}
 		if llm.IsConnectionRefused(err) {

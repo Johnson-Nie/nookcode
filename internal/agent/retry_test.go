@@ -28,7 +28,7 @@ func retryTestServer(t *testing.T, failCount int32, status int, retryAfter strin
 				w.Header().Set("Retry-After", retryAfter)
 			}
 			w.WriteHeader(status)
-			fmt.Fprint(w, "RBAC: access denied")
+			fmt.Fprint(w, "temporarily blocked by gateway")
 			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
