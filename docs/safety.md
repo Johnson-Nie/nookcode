@@ -16,7 +16,9 @@ resolved working directory. The executor checks its identity before launch
 and refuses the command if the directory has changed. The reviewer has
 45 seconds per call. Failure, timeout or an invalid response refuses the
 call. Decisions use the same provider credentials, and their tokens
-count toward usage.
+count toward usage. A memory save the model initiates on its own may be
+reviewer-denied as outside the requested scope, and each save costs a
+reviewer call.
 
 In `full-access` mode, the approval gate is disabled, including for
 protected writes and host Git status. Tool validation, path restrictions,
