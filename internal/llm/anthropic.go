@@ -211,7 +211,6 @@ type anthropicEvent struct {
 	} `json:"message"`
 	Usage *anthropicUsage `json:"usage"`
 }
-
 type anthropicUsage struct {
 	invalid                          bool
 	hasInput, hasOutput, hasCreation bool
@@ -269,14 +268,14 @@ func toAnthropicMessages(messages []Message) ([]anthropicSystemBlock, []anthropi
 		case "assistant":
 			if len(m.AnthropicContent) > 0 {
 				for _, block := range anthropicReplayBlocks(m) {
-					if block.Type == "text" && block.Text == "" {
+					if block.Type == "text" && strings.TrimSpace(block.Text) == "" {
 						continue
 					}
 					appendBlock("assistant", block)
 				}
 				continue
 			}
-			if m.Content != "" {
+			if strings.TrimSpace(m.Content) != "" {
 				appendBlock("assistant", AnthropicContentBlock{Type: "text", Text: m.Content})
 			}
 			for _, tc := range m.ToolCalls {
@@ -390,7 +389,6 @@ func (c *Client) anthropicCacheControl() *anthropicCacheControl {
 	}
 	return cc
 }
-
 func copyAnthropicCacheControl(cc *anthropicCacheControl) *anthropicCacheControl {
 	if cc == nil {
 		return nil
@@ -537,6 +535,7 @@ func (c *Client) streamAnthropic(ctx context.Context, messages []Message, tools 
 	}
 	defer resp.Body.Close()
 	defer cancel()
+
 	var msg Message
 	msg.Role = "assistant"
 	var usage Usage
@@ -595,6 +594,7 @@ func (c *Client) streamAnthropic(ctx context.Context, messages []Message, tools 
 	accs := map[int]*acc{}
 	order := []int{}
 	runaway := newRunawayToolGuard()
+
 	sawStop := false
 	var ev anthropicEvent
 	var blockIdx int
