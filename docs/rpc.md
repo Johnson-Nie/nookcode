@@ -469,7 +469,9 @@ header raises the delay to `min(max(retryAfter, backoff), 60s)`).
 Hard quota/billing exhaustion (e.g. `insufficient_quota`, `credit
 balance`) and 401/other non-transient 4xx are never retried; DNS
 "no such host" is capped at 4 attempts and a refused TCP dial at 2
-attempts (one retry), whatever `maxLLMAttempts` says. A cut-off stream
+attempts (one retry) while failures stay in that class, whatever
+`maxLLMAttempts` says — if the failure class changes mid-sequence, the
+new class's cap governs (never past `maxLLMAttempts`). A cut-off stream
 is retried too: the partial reply is discarded first (a `step_discard`
 event tells the GUI to drop it), so streamed text is never duplicated.
 Only a completed message is never replayed: once the done message has

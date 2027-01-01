@@ -131,6 +131,11 @@ func retryAfterHeaders(h http.Header) time.Duration {
 // transient 429s whose body mentioned a per-window "usage limit" (often
 // sent with Retry-After), and gateway 5xx bodies quoting upstream quota
 // wording. "usage limit" is deliberately not a needle for the same reason.
+// In-stream errors usually carry no status_code (StatusCode 0) — e.g. type
+// rate_limit_error with code insufficient_quota — so a status-less
+// StreamError still matches; an explicit 5xx status does not. Keeping this
+// in the quota gate covers every needle, instead of duplicating quota codes
+// in StreamError.retryable.
 func isQuotaExhausted(err error) bool {
 	if err == nil {
 		return false
@@ -149,6 +154,10 @@ func isQuotaExhausted(err error) bool {
 	}
 	switch status {
 	case 400, 402, 403, 429:
+	case 0:
+		if stream == nil {
+			return false
+		}
 	default:
 		return false
 	}

@@ -235,9 +235,15 @@ plus retries). Failures are classified before retrying:
 
 | Category | Behavior |
 | --- | --- |
-| Hard quota/billing exhaustion on a 400/402/403/429 (`insufficient_quota`, `credit balance`, `insufficient balance`, `额度已用完`, etc.) | Never retried. Per-window usage-limit 429s (often sent with `Retry-After`) and ordinary rate limits still retry. |
-| DNS `IsNotFound` (NXDOMAIN / no such host) | Retried up to `min(maxLLMAttempts, 4)` attempts; a brief offline period can surface this way, but a dead hostname still fails after at most 4 attempts. |
-| Transport-level connection refused (`ECONNREFUSED` / Windows `WSAECONNREFUSED`) | Retried exactly once (2 attempts total), so a provider restart or proxy auto-start race can recover; a stopped local proxy then fails. Classification uses typed transport errors only, never API body text, so a 502/503 gateway body mentioning `Connection refused` stays on the ordinary retry budget. |
+| Hard quota/billing exhaustion on a 400/402/403/429, or in-stream with no status code (`insufficient_quota`, `credit balance`, `insufficient balance`, `额度已用完`, etc.) | Never retried. Per-window usage-limit 429s (often sent with `Retry-After`) and ordinary rate limits still retry. |
+| DNS `IsNotFound` (NXDOMAIN / no such host) | Capped at `min(maxLLMAttempts, 4)` attempts while failures stay in this class; a brief offline period can surface this way, but a dead hostname still fails after at most 4 attempts. |
+| Transport-level connection refused (`ECONNREFUSED` / Windows `WSAECONNREFUSED`) | Retried exactly once (2 attempts) while failures stay in this class, so a provider restart or proxy auto-start race can recover; a stopped local proxy then fails. Classification uses typed transport errors only, never API body text, so a 502/503 gateway body mentioning `Connection refused` stays on the ordinary retry budget. |
+
+The DNS/refused caps apply per error class, recomputed from each attempt's
+failure: if the failure class changes mid-sequence (e.g. a refused dial
+followed by DNS not-found), the new class's cap governs from there, so the
+sequence can run past the earlier class's cap — never past
+`maxLLMAttempts`.
 | Transient 408/500/502/503/504/529, ordinary 429/403, idle stream timeout, protocol/stream cutoff | Retried up to `maxLLMAttempts`. Backoff is 2s, 4s, 8s, 16s (capped at 16s); with `Retry-After` or `retry-after-ms`, delay is `min(max(retryAfter, cappedBackoff), 60s)`. |
 
 ## Bash output limits

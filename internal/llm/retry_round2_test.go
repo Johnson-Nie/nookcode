@@ -17,6 +17,11 @@ func TestRetryableSkipsQuotaButRetriesRefusedOnce(t *testing.T) {
 		&APIError{StatusCode: 429, Status: "429", Body: "额度已用完"},
 		&APIError{StatusCode: 400, Status: "400", Body: "insufficient_quota"},
 		&StreamError{API: "chat", Code: "insufficient_quota", Message: "exceeded", StatusCode: 429},
+		// In-stream errors usually carry no status_code; type
+		// rate_limit_error alone would look retryable, so the quota gate
+		// must still catch the code.
+		&StreamError{API: "chat", Type: "rate_limit_error", Code: "insufficient_quota", Message: "exceeded"},
+		&StreamError{API: "chat", Type: "rate_limit_error", Message: "Credit balance is too low"},
 	}
 	for i, err := range notRetryable {
 		if IsRetryable(err) {
@@ -31,6 +36,7 @@ func TestRetryableSkipsQuotaButRetriesRefusedOnce(t *testing.T) {
 		&APIError{StatusCode: 429, Status: "429", Body: "You have reached your usage limit", RetryAfter: 30 * time.Second},
 		// Quota wording on a gateway 5xx is not hard quota either.
 		&APIError{StatusCode: 503, Status: "503", Body: "upstream said insufficient_quota"},
+		&StreamError{API: "chat", Type: "server_error", Code: "insufficient_quota", Message: "upstream", StatusCode: 503},
 		// Refused dials are retryable; agent.streamStep caps them at one retry.
 		fmt.Errorf("dial tcp: %w", syscall.ECONNREFUSED),
 		&url.Error{Op: "Post", URL: "http://127.0.0.1:1/v1", Err: syscall.ECONNREFUSED},
