@@ -259,22 +259,6 @@ exceeded` or `turn retry wait budget exceeded` error instead of calling
 or sleeping again. Normal turns (one successful attempt per step) never
 approach these caps. Manual compaction outside a turn and delegated
 workers (which run their own turn) keep their own budgets.
-## Empty replies (`emptyReplyRetries`)
-
-`emptyReplyRetries` (optional integer, `null` = default `3`; explicit `0`
-disables; range `0`–`5`) bounds extra re-prompts when the model returns a
-completed non-refusal response with empty text and no tool calls. Retries
-wait a fixed 500ms, emit a `notice` event before each wait, and reset only
-after a tool batch executes at least one tool successfully (denied,
-skipped, deferred or failed calls do not reset it) and on a new user turn. A per-turn total cap of three times
-`emptyReplyRetries` also applies and does not reset on tool progress, so
-alternating empty replies with cheap tool calls cannot retry indefinitely. A structured refusal (a `refusal`
-payload, or a `refusal` / `content_filter` finish reason) still fails
-immediately without retry — plain refusal text is a normal answer — and at
-the hard step cap an empty reply fails as an empty answer instead of
-retrying. The synthetic re-prompt is transient: it is never written to the
-session transcript, so aborting during the wait leaves no dangling
-instruction to replay on resume.
 
 ## Bash output limits
 

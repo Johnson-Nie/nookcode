@@ -60,14 +60,8 @@ type App struct {
 	TUITheme string
 	// PendingImages are images attached for the next turn (/image,
 	// -image, RPC attach_image).
-	PendingImages    []llm.Image
-	PendingFiles     []llm.TextAttachment
-	PendingDocuments []llm.DocumentAttachment
-	pendingMu        sync.Mutex
-	// pendingGeneration changes whenever an attach path commits or a queue
-	// clear runs. Attach operations load/check outside pendingMu against a
-	// snapshot, then commit only if the generation is still current.
-	pendingGeneration uint64
+	PendingImages []llm.Image
+	PendingFiles  []llm.TextAttachment
 	// Plugins is the loaded plugin registry (nil = none loaded).
 	// Guarded by mu after Setup publishes the App; read it through
 	// PluginRegistry.
@@ -179,7 +173,7 @@ func (a *App) switchModel(provider, model string, check func(config.Model) error
 	searchOtherProviders := provider == "" && model != ""
 	a.mu.RLock()
 	currentProvider := a.Provider
-	pendingImages := len(a.PendingImagesSnapshot())
+	pendingImages := len(a.PendingImages)
 	contextLimitOverride := a.contextLimitOverride
 	currentAPI := ""
 	if a.Cfg.Client != nil {
@@ -239,29 +233,14 @@ func (a *App) switchModel(provider, model string, check func(config.Model) error
 		}
 	}
 	contextLimit := resolveContextLimit(contextLimitOverride, mdl, cfg)
-	// Build the target client before vetting pending attachments so the
-	// precheck uses the target model's output reservation; it is only
-	// installed after every check passes.
-	targetClient := buildLLMClient(provName, mdl, apiMode, baseURL, apiKey, headers, cfg, contextLimit, a.sessionID())
-	// Pending documents were vetted against the old window; switching to a
-	// smaller one must not wedge every later turn on the budget check. (Files
-	// and images keep the historical switch-then-recheck-at-turn behaviour;
-	// documents are the queue that could grow to 512 KiB of prompt text.)
-	if pending := a.snapshotPendingAttachments(); len(pending.documents) > 0 {
-		if err := a.checkAttachmentContextWithLimit(llm.Message{
-			Role: "user", Kind: "task",
-			Images: pending.images, Files: pending.files, Documents: pending.documents,
-		}, contextLimit, targetClient.OutputTokenLimit()); err != nil {
-			return "", "", "", fmt.Errorf("cannot switch to model %q: %w (clear pending attachments first)", mdl.ID, err)
-		}
-	}
+	client := buildLLMClient(provName, mdl, apiMode, baseURL, apiKey, headers, cfg, contextLimit, a.sessionID())
 	// Commit under mu so concurrent switches and snapshot readers
 	// never observe a torn Provider/Model/ContextLimit set. The
 	// agent loop still reads Cfg.Client directly, so swapping the
 	// client mid-turn remains the caller's serialization duty (RPC
 	// workControl); mu only makes App-level state consistent.
 	a.mu.Lock()
-	a.Cfg.Client = targetClient
+	a.Cfg.Client = client
 	if a.Cfg.Exec != nil {
 		a.Cfg.Exec.ImageInput = imageInput
 	}
@@ -508,7 +487,8 @@ func (a *App) activateSession(old, store *session.Store, history []llm.Message, 
 	a.clearImageCache()
 	a.hydrateImages(history)
 	a.History = history
-	a.clearPendingAttachments()
+	a.PendingImages = nil
+	a.PendingFiles = nil
 	a.ResumedMessage = resumedMsg
 	a.resetToolMode()
 	if a.Cfg != nil {

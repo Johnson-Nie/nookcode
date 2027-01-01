@@ -106,7 +106,6 @@ func messageBaseBytes(m *llm.Message, contentLen int) (int, int) {
 	for i := range m.Files {
 		total += len(m.Files[i].Content) + len(m.Files[i].Path) + 64
 	}
-	total += llm.DocumentsPromptBytes(m.Documents)
 	for i := range m.AnthropicContent {
 		block := &m.AnthropicContent[i]
 		total += len(block.Thinking) + len(block.Signature) + len(block.Data) + 24
@@ -188,13 +187,13 @@ func hasAnchoredJob(msgs []llm.Message) bool {
 }
 
 func (c *Config) promptView(msgs []llm.Message) []llm.Message {
-	out := dropStaleEmptyReplyRetries(stoppedResultsView(session.RepairToolBatches(msgs)))
+	out := stoppedResultsView(session.RepairToolBatches(msgs))
 	truncateToolResultsInPlace(out, toolResultMaxChars)
 	return c.decoratePromptView(out)
 }
 
 func (c *Config) promptViewRepaired(repaired []llm.Message) []llm.Message {
-	out := dropStaleEmptyReplyRetries(truncateToolResults(stoppedResultsView(repaired), toolResultMaxChars))
+	out := truncateToolResults(stoppedResultsView(repaired), toolResultMaxChars)
 	return c.decoratePromptView(out)
 }
 
@@ -313,7 +312,7 @@ func (p *promptViewCache) render(c *Config, msgs []llm.Message) []llm.Message {
 	added := msgs[p.srcLen:]
 	for i := range added {
 		m := &added[i]
-		if (m.Kind == "job" && m.Observation != nil && m.Observation.BeforeInvocationID != "") || m.Role == "__subtask_start__" || m.Kind == "checkpoint" || (p.srcLen > 0 && msgs[p.srcLen-1].Kind == emptyReplyRetryKind) {
+		if (m.Kind == "job" && m.Observation != nil && m.Observation.BeforeInvocationID != "") || m.Role == "__subtask_start__" || m.Kind == "checkpoint" {
 			return p.rebuild(c, msgs, guidanceEnabled)
 		}
 	}
@@ -356,7 +355,7 @@ func skipPersistedComparison(m *llm.Message, skipSystem bool) bool {
 	if skipSystem && m.Role == "system" {
 		return true
 	}
-	return m.Kind == emptyReplyRetryKind || m.Kind == guidanceMessageKind || (m.Kind == guidanceChunkKind && m.Role != "tool")
+	return m.Kind == guidanceMessageKind || (m.Kind == guidanceChunkKind && m.Role != "tool")
 }
 
 func persistedContent(m *llm.Message) string {
@@ -531,7 +530,6 @@ func hashPersistedHistory(out []llm.Message) (uint64, int, bool) {
 			hashStr(&h, m.Files[j].Path)
 			hashStr(&h, m.Files[j].Content)
 		}
-		hashDocuments(&h, m.Documents)
 		hashInt64(&h, int64(len(m.Images)))
 		for j := range m.Images {
 			img := &m.Images[j]
@@ -635,8 +633,10 @@ func messagesMatchPersisted(out, saved []llm.Message) bool {
 				return false
 			}
 		}
-		if !slices.Equal(a.Files, b.Files) || !slices.Equal(a.Documents, b.Documents) {
-			return false
+		if len(a.Files) != 0 || len(b.Files) != 0 {
+			if !slices.Equal(a.Files, b.Files) {
+				return false
+			}
 		}
 		if len(a.AnthropicContent) != 0 || len(b.AnthropicContent) != 0 {
 			if !jsonEqual(a.AnthropicContent, b.AnthropicContent) {

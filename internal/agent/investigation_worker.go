@@ -40,7 +40,6 @@ type investigationSpec struct {
 	Headless, Deny, Trace                  bool
 	HasContinuation                        bool
 	MaxSteps, ContextLimit, Attempts, Doom int
-	EmptyReplyRetries                      *int `json:",omitempty"` // nil = agent default, like the parent
 	Client                                 *llm.Client
 	Reviewer                               *llm.Client `json:",omitempty"` // parent model for automatic approvals
 	SelectedModel                          bool        `json:",omitempty"` // foreground investigationModel override
@@ -317,8 +316,7 @@ func (p *investigationPeer) run(ctx context.Context, s *investigationSpec) (resu
 		worker: p, selectedModel: s.SelectedModel, Client: s.Client, Exec: executor, Session: store,
 		Tools: defs, System: prompt,
 		MaxSteps: s.MaxSteps, ContextLimit: s.ContextLimit, MaxLLMAttempts: s.Attempts,
-		EmptyReplyRetries: s.EmptyReplyRetries,
-		Headless:          s.Headless, DenyInsteadOfPrompt: s.Deny, DoomLoopThreshold: s.Doom,
+		Headless: s.Headless, DenyInsteadOfPrompt: s.Deny, DoomLoopThreshold: s.Doom,
 		TraceRequests: s.Trace,
 		OnEvent: func(e Event) {
 			switch e.Kind {
