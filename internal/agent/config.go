@@ -114,6 +114,9 @@ type Config struct {
 	// MaxSteps bounds model steps per turn: 0 applies DefaultMaxSteps (50),
 	// positive values set that cap, and negative values disable the cap (unlimited).
 	MaxSteps int
+	// Sleep waits for d or until ctx is done and reports whether it completed.
+	// Nil uses sleepCtx; tests inject a recorder to avoid real waits.
+	Sleep func(ctx context.Context, d time.Duration) bool
 	// MaxBackgroundSubtasks bounds concurrent background delegate slots.
 	// 0 or negative uses the default (maxBackgroundSubtasks = 2).
 	MaxBackgroundSubtasks int
@@ -262,6 +265,13 @@ func (c *Config) EffectiveMaxSteps() (limit int, limited bool) {
 		return 0, false
 	}
 	return c.MaxSteps, true
+}
+
+func (c *Config) sleep(ctx context.Context, d time.Duration) bool {
+	if c != nil && c.Sleep != nil {
+		return c.Sleep(ctx, d)
+	}
+	return sleepCtx(ctx, d)
 }
 
 func (c *Config) emit(e Event) {

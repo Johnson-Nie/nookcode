@@ -227,6 +227,39 @@ invocation. Once the count reaches the limit, the turn is blocked
 least 1. In Go, a zero `agent.Config.MaxFailedFixAttempts` selects the
 default.
 
+## LLM retry budget (`maxLLMAttempts`)
+
+`maxLLMAttempts` (optional integer, `null` or `0` = default `4`; explicit
+`1` = no retry; range `0`–`20`) caps attempts per LLM call (first attempt
+plus retries). Failures are classified before retrying:
+
+| Category | Behavior |
+| --- | --- |
+| Hard quota/billing exhaustion on a 400/402/403/429, or in-stream with no status code (`insufficient_quota`, `insufficient-quota`, `billing_hard_limit_reached`, `credit balance`, `insufficient balance`, `额度已用完`, etc.; JSON `\uXXXX`-escaped spellings are decoded before matching) | Never retried. Per-window usage-limit 429s (often sent with `Retry-After`) and ordinary rate limits still retry. |
+| DNS failures (NXDOMAIN / no such host, and temporary resolver failures) | Caps the step at `min(maxLLMAttempts, 4)` attempts; a brief offline period can surface this way, but a dead hostname or broken resolver still fails after at most 4 attempts. |
+| Auth/permission rejection (401, or 403 with an authentication/permission code or wording and no `Retry-After`), TLS certificate/hostname verification failure, unsupported URL scheme | Never retried: a dead key or bad endpoint will not heal inside a backoff window. Ordinary 403s (gateway/WAF waves) still retry. |
+| Transport-level connection refused (`ECONNREFUSED` / Windows `WSAECONNREFUSED`) | Caps the step at 2 attempts (one retry), so a provider restart or proxy auto-start race can recover; a stopped local proxy then fails. Classification uses typed transport errors only, never API body text, so a 502/503 gateway body mentioning `Connection refused` stays on the ordinary retry budget. |
+| Transient 408/500/502/503/504/529, ordinary 429/403, idle stream timeout, protocol/stream cutoff | Retried up to `maxLLMAttempts`. Backoff is 2s, 4s, 8s, 16s (capped at 16s); with `Retry-After` or `retry-after-ms`, delay is `min(max(retryAfter, cappedBackoff), 60s)`. |
+
+The attempt budget only ever shrinks within a step: once a DNS or refused
+failure caps it, later failures of another class cannot raise it again, so
+a gateway alternating error classes cannot resurrect the full
+`maxLLMAttempts` budget. Cumulative retry sleep is also capped at 3
+minutes per step; a retry whose delay would exceed that fails with a
+`retry wait budget exceeded` error instead of sleeping on (so a provider
+answering every attempt with a long `Retry-After` cannot park a step for
+~19 minutes).
+
+Those per-step caps reset every step, so a whole turn also has a shared
+budget: at most one attempt per allowed step plus 40 extra attempts for
+retries and in-turn compaction (90 provider calls total at the default
+50-step cap), and at most 10 minutes of cumulative retry sleep per turn.
+A step that would exceed either fails with a `turn LLM attempt budget
+exceeded` or `turn retry wait budget exceeded` error instead of calling
+or sleeping again. Normal turns (one successful attempt per step) never
+approach these caps. Manual compaction outside a turn and delegated
+workers (which run their own turn) keep their own budgets.
+
 ## Bash output limits
 
 Control how much `bash` output is returned inline to the model (the
