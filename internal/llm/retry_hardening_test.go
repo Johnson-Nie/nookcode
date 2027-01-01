@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func TestPermanentTransportErrorsNotRetryable(t *testing.T) {
@@ -127,5 +128,22 @@ func TestErrorBodyCapCoversLateQuotaNeedle(t *testing.T) {
 	}
 	if len(err.Error()) > 5<<10 {
 		t.Fatalf("error string should truncate body for display, got %d bytes", len(err.Error()))
+	}
+}
+
+func TestAPIErrorTruncationKeepsUTF8Boundary(t *testing.T) {
+	// 3-byte rune straddling the 4KiB display cap: 4095 ASCII bytes
+	// then U+4F59 (3 bytes), so a raw body[:4<<10] would split it.
+	body := strings.Repeat("x", (4<<10)-1) + "余" + strings.Repeat("y", 100)
+	err := &APIError{StatusCode: 500, Status: "500 Internal Server Error", Body: body}
+	msg := err.Error()
+	if !utf8.ValidString(msg) {
+		t.Fatalf("error string is not valid UTF-8: %q", msg[len(msg)-40:])
+	}
+	if !strings.HasSuffix(msg, "…(truncated)") {
+		t.Fatalf("error string should end with truncation marker: %q", msg[len(msg)-40:])
+	}
+	if strings.Contains(msg, "余") {
+		t.Fatal("rune straddling the cap should be dropped whole, not split")
 	}
 }

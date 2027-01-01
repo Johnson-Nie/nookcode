@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"nook/internal/textutil"
 )
 
 // APIError is a non-2xx response from the LLM provider. It carries
@@ -38,7 +40,7 @@ const maxAPIErrorBodyBytes = 64 << 10
 func (e *APIError) Error() string {
 	body := e.Body
 	if len(body) > 4<<10 {
-		body = body[:4<<10] + "…(truncated)"
+		body = textutil.Prefix(body, 4<<10) + "…(truncated)"
 	}
 	return fmt.Sprintf("LLM API %s: %s", e.Status, body)
 }
