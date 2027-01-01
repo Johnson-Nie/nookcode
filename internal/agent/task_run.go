@@ -239,7 +239,6 @@ func (t *taskRun) settleNoToolCalls(assistant llm.Message, canContinue, collecte
 		}
 		return false, false, nil
 	}
-
 	if t.c.progress.failures >= t.c.maxFailedFixAttempts() && t.ctx.Err() == nil {
 		_, _, err := t.finishBlocked()
 		return true, false, err
@@ -255,13 +254,11 @@ func (t *taskRun) settleNoToolCalls(assistant llm.Message, canContinue, collecte
 		_, _, err := t.fail(TerminalError, fmt.Errorf("%s", message))
 		return true, false, err
 	}
-
 	if vetoed, err := t.checkStopHooks(); err != nil {
 		return true, false, err
 	} else if vetoed {
 		return false, false, nil
 	}
-
 	outcome, missing := t.c.verificationGate(t.ctx)
 	if err := t.ctx.Err(); err != nil {
 		_, _, _ = t.fail(TerminalAbort, err)
@@ -395,7 +392,6 @@ func (t *taskRun) executeToolCall(assistant *llm.Message, assistantIdx, i int, o
 	if err := t.abortIfCancelled(nil); err != nil {
 		return toolAbortTurn, err
 	}
-
 	isProxy := tc.Function.Name == tools.ToolCallTool
 	wireOrigArgs := tc.Function.Arguments
 	origTargetArgs := ""
@@ -408,7 +404,6 @@ func (t *taskRun) executeToolCall(assistant *llm.Message, assistantIdx, i int, o
 		}
 		return wrapToolCallProxy(tc.Function.Name, curArgs)
 	}
-
 	inv := llm.ToolInvocation{ID: rand.Text(), CallIndex: i, ToolCallID: tc.ID, ToolName: tc.Function.Name, OriginalArguments: wireOrigArgs}
 	recordInvocation := func(args string) error {
 		wireArgs, err := wireArgsFor(args)
@@ -429,7 +424,6 @@ func (t *taskRun) executeToolCall(assistant *llm.Message, assistantIdx, i int, o
 	startTool := func(args string) {
 		t.c.emit(Event{Kind: EventToolStart, ToolName: tc.Function.Name, ToolArgs: args, ToolCallID: tc.ID, InvocationID: inv.ID})
 	}
-
 	argsJSON := tc.Function.Arguments
 	if !t.isEagerTool(tc.Function.Name) {
 		if t.denyDirectDeferredTool(*tc, argsJSON) {
@@ -494,7 +488,6 @@ func (t *taskRun) executeToolCall(assistant *llm.Message, assistantIdx, i int, o
 		t.recordInvalidArgs(*tc, argsJSON, failureguard.InvalidInput, err)
 		return toolSkipNext, nil
 	}
-
 	t.c.verificationTouch(t.ctx)
 	pluginRewrote := false
 	if plugins := t.c.Exec.PluginsSnapshot(); plugins != nil {

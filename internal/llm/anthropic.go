@@ -537,7 +537,6 @@ func (c *Client) streamAnthropic(ctx context.Context, messages []Message, tools 
 	}
 	defer resp.Body.Close()
 	defer cancel()
-
 	var msg Message
 	msg.Role = "assistant"
 	var usage Usage
@@ -596,7 +595,6 @@ func (c *Client) streamAnthropic(ctx context.Context, messages []Message, tools 
 	accs := map[int]*acc{}
 	order := []int{}
 	runaway := newRunawayToolGuard()
-
 	sawStop := false
 	var ev anthropicEvent
 	var blockIdx int
