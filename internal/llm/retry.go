@@ -88,6 +88,10 @@ func parseRetryAfter(h string) time.Duration {
 			return maxRetryAfterHint
 		}
 		return time.Duration(n) * time.Second
+	} else if errors.Is(err, strconv.ErrRange) && !strings.HasPrefix(h, "-") {
+		// A positive integer too large for int64 is still a huge hint,
+		// not an unparsable one: clamp it like any other absurd value.
+		return maxRetryAfterHint
 	}
 	if t, err := http.ParseTime(h); err == nil {
 		d := time.Until(t)
@@ -105,7 +109,13 @@ func parseRetryAfterMS(h string) time.Duration {
 		return 0
 	}
 	n, err := strconv.ParseInt(h, 10, 64)
-	if err != nil || n <= 0 {
+	if err != nil {
+		if errors.Is(err, strconv.ErrRange) && !strings.HasPrefix(h, "-") {
+			return maxRetryAfterHint
+		}
+		return 0
+	}
+	if n <= 0 {
 		return 0
 	}
 	if n > int64(maxRetryAfterHint/time.Millisecond) {

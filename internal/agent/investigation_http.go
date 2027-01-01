@@ -213,10 +213,10 @@ func (x *providerExchange) next() (*providerFrame, error) {
 		case io.ErrUnexpectedEOF.Error():
 			return nil, io.ErrUnexpectedEOF
 		default:
-			if f.DNSNotFound {
+			if f.Retryable && f.DNSNotFound {
 				return nil, llm.DNSNotFoundTransportError(f.Error)
 			}
-			if f.ConnectionRefused {
+			if f.Retryable && f.ConnectionRefused {
 				return nil, llm.ConnectionRefusedTransportError(f.Error)
 			}
 			if f.Retryable {

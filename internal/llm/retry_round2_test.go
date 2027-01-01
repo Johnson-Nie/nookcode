@@ -100,4 +100,17 @@ func TestRetryAfterHeadersAndMaxBackoff(t *testing.T) {
 	if got := parseRetryAfter("999999999999999999"); got != maxRetryAfterHint {
 		t.Fatalf("parseRetryAfter overflow = %v, want clamp %v", got, maxRetryAfterHint)
 	}
+	// Beyond int64 entirely: ParseInt reports ErrRange, still clamp.
+	if got := parseRetryAfterMS("99999999999999999999999"); got != maxRetryAfterHint {
+		t.Fatalf("parseRetryAfterMS int64 overflow = %v, want clamp %v", got, maxRetryAfterHint)
+	}
+	if got := parseRetryAfter("99999999999999999999999"); got != maxRetryAfterHint {
+		t.Fatalf("parseRetryAfter int64 overflow = %v, want clamp %v", got, maxRetryAfterHint)
+	}
+	if got := parseRetryAfter("-99999999999999999999999"); got != 0 {
+		t.Fatalf("parseRetryAfter negative overflow = %v, want 0", got)
+	}
+	if got := parseRetryAfterMS("-99999999999999999999999"); got != 0 {
+		t.Fatalf("parseRetryAfterMS negative overflow = %v, want 0", got)
+	}
 }

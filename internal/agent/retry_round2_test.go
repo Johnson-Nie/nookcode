@@ -6,8 +6,10 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -62,13 +64,24 @@ func TestStreamStepDoesNotRetryQuotaAndRetriesRefusedOnce(t *testing.T) {
 		t.Fatalf("quota 429 slept %d times, want 0", slept)
 	}
 
-	// Unreachable local port (ECONNREFUSED) gets exactly one retry (a
-	// provider restart / proxy auto-start race), then fails.
+	// Connection refused (ECONNREFUSED) gets exactly one retry (a
+	// provider restart / proxy auto-start race), then fails. Injected
+	// transport error instead of dialing a real port, which can flake
+	// in sandboxes (EPERM/EACCES, or the port being bound).
 	slept = 0
-	cRefused := &Config{Client: &llm.Client{API: "chat", BaseURL: "http://127.0.0.1:1/v1", APIKey: "k", Model: "m", MaxTokens: 64}, MaxLLMAttempts: 4, Sleep: sleep}
+	var refusedCalls atomic.Int32
+	refusedErr := &net.OpError{Op: "dial", Net: "tcp", Err: &os.SyscallError{Syscall: "connect", Err: syscall.ECONNREFUSED}}
+	cRefused := &Config{
+		Client: fakeBudgetClient(testRoundTripper(func(*http.Request) (*http.Response, error) {
+			refusedCalls.Add(1)
+			return nil, refusedErr
+		})),
+		MaxLLMAttempts: 4,
+		Sleep:          sleep,
+	}
 	attempts, _, err = cRefused.streamStep(context.Background(), "LLM call", 4, []llm.Message{{Role: "user", Content: "hi"}}, nil, nil, nil, nil, nil)
-	if err == nil || attempts != connectionRefusedMaxAttempts || slept != 1 {
-		t.Fatalf("ECONNREFUSED: attempts=%d slept=%d err=%v, want %d attempts and 1 sleep", attempts, slept, err, connectionRefusedMaxAttempts)
+	if err == nil || attempts != connectionRefusedMaxAttempts || refusedCalls.Load() != int32(connectionRefusedMaxAttempts) || slept != 1 {
+		t.Fatalf("ECONNREFUSED: attempts=%d calls=%d slept=%d err=%v, want %d attempts and 1 sleep", attempts, refusedCalls.Load(), slept, err, connectionRefusedMaxAttempts)
 	}
 }
 
