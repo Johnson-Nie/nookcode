@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -419,8 +420,9 @@ func (s *Server) execControl(ctx context.Context, req Request) (data any, refres
 			Bytes: img.Bytes, Width: img.Width, Height: img.Height,
 		}, false, nil
 	case "list_pending_images":
-		images := make([]imageAttachmentRow, 0, len(s.app.PendingImages))
-		for _, img := range s.app.PendingImages {
+		pendingImages := s.app.PendingImagesSnapshot()
+		images := make([]imageAttachmentRow, 0, len(pendingImages))
+		for _, img := range pendingImages {
 			images = append(images, imageAttachmentRow{
 				Path: img.Path, MediaType: img.MediaType,
 				Bytes: img.Bytes, Width: img.Width, Height: img.Height,
@@ -436,13 +438,44 @@ func (s *Server) execControl(ctx context.Context, req Request) (data any, refres
 		}
 		return textAttachmentRow{Attached: true, Path: file.Path, MediaType: "text/plain", Bytes: len(file.Content)}, false, nil
 	case "list_pending_files":
-		files := make([]textAttachmentRow, 0, len(s.app.PendingFiles))
-		for _, file := range s.app.PendingFiles {
+		pendingFiles := s.app.PendingFilesSnapshot()
+		files := make([]textAttachmentRow, 0, len(pendingFiles))
+		for _, file := range pendingFiles {
 			files = append(files, textAttachmentRow{Path: file.Path, MediaType: "text/plain", Bytes: len(file.Content)})
 		}
 		return struct {
 			Files []textAttachmentRow `json:"files"`
 		}{Files: files}, false, nil
+	case "attach_document":
+		doc, err := s.app.AttachDocument(req.Path)
+		if err != nil {
+			return nil, false, err
+		}
+		return documentAttachmentRow{
+			Attached: true, Path: doc.Path, Name: filepath.Base(doc.Path), MediaType: doc.MediaType,
+			Kind: documentKind(doc.Path), Bytes: doc.Size, Extraction: doc.Kind,
+			ExtractedBytes: len(doc.Text), Truncated: doc.Truncated,
+		}, false, nil
+	case "list_pending_documents":
+		infos := s.app.PendingDocumentsInfo()
+		documents := make([]documentAttachmentRow, 0, len(infos))
+		for _, doc := range infos {
+			documents = append(documents, documentAttachmentRow{
+				Path: doc.Path, Name: doc.Name, MediaType: doc.MediaType,
+				Kind: documentKind(doc.Path), Bytes: doc.Size, Extraction: doc.Extraction,
+				ExtractedBytes: doc.ExtractedBytes, Truncated: doc.Truncated,
+			})
+		}
+		return struct {
+			Documents []documentAttachmentRow `json:"documents"`
+		}{Documents: documents}, false, nil
+	case "clear_pending_attachments":
+		images, files, documents := s.app.ClearPendingAttachments()
+		return struct {
+			ClearedImages    int `json:"cleared_images"`
+			ClearedFiles     int `json:"cleared_files"`
+			ClearedDocuments int `json:"cleared_documents"`
+		}{ClearedImages: images, ClearedFiles: files, ClearedDocuments: documents}, false, nil
 	case "set_model":
 		sw, err := s.app.SwitchModelWithEffort(req.Provider, req.Model, req.Effort)
 		if err != nil {
@@ -587,5 +620,20 @@ func (s *Server) execControl(ctx context.Context, req Request) (data any, refres
 		}{Plugins: s.pluginsList(), Warnings: warnings}, true, nil
 	default:
 		return nil, false, fmt.Errorf("unknown control request %q", req.Type)
+	}
+}
+
+func documentKind(path string) string {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".pdf":
+		return "pdf"
+	case ".docx":
+		return "docx"
+	case ".xlsx":
+		return "xlsx"
+	case ".pptx":
+		return "pptx"
+	default:
+		return "text"
 	}
 }
