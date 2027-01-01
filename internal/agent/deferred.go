@@ -322,10 +322,14 @@ func (c *Config) searchDeferredTools(argsJSON string) (tools.ToolResult, *pendin
 
 // commitSearched records a tool_search result's schemas as searched,
 // after result hooks produced the final observation. Entries whose
-// rendered schema no longer appears verbatim in the observation (a
-// hook redacted or rewrote it) stay gated, and a registry generation
-// change since the search (reload/reset/MCP drift) discards the whole
-// record so stale schemas cannot be resurrected.
+// rendered schema does not appear verbatim in the observation as the
+// model will see it — after prompt rendering truncates the tool
+// result to toolResultMaxChars, keeping only head and tail — stay
+// gated: a hook that redacts, rewrites, or prepends enough decoration
+// to push a schema into the truncated middle must not unlock a tool
+// whose schema was never visible. A registry generation change since
+// the search (reload/reset/MCP drift) discards the whole record so
+// stale schemas cannot be resurrected.
 func (c *Config) commitSearched(pending *pendingSearched, observation string) {
 	if pending == nil || len(pending.entries) == 0 {
 		return
@@ -335,9 +339,10 @@ func (c *Config) commitSearched(pending *pendingSearched, observation string) {
 	if pending.gen != c.registryGen {
 		return
 	}
+	visible := capText(observation, toolResultMaxChars)
 	var names []string
 	for _, e := range pending.entries {
-		if strings.Contains(observation, e.rendered) {
+		if strings.Contains(visible, e.rendered) {
 			names = append(names, e.name)
 		}
 	}

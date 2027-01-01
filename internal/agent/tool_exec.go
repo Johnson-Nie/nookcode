@@ -176,8 +176,8 @@ func (t *taskRun) recordToolOutcome(tc *llm.ToolCall, argsJSON, guardArgs, callK
 		}
 	}
 	childReceipt := tc.Function.Name == tools.DelegateTool && res.OutputFile != ""
-	if !childReceipt && tc.Function.Name != tools.GuidanceTool && t.c.Exec != nil && t.c.Exec.Plugins != nil {
-		obs = t.c.Exec.Plugins.RunToolResultHooks(t.ctx, tc.Function.Name, argsJSON, obs, err)
+	if !childReceipt && tc.Function.Name != tools.GuidanceTool && t.c.Exec != nil && t.c.Exec.PluginsSnapshot() != nil {
+		obs = t.c.Exec.PluginsSnapshot().RunToolResultHooks(t.ctx, tc.Function.Name, argsJSON, obs, err)
 	}
 	if isStop {
 		obs = capText(obs, 1024)

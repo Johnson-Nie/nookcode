@@ -24,10 +24,12 @@ func (a *App) ReloadPlugins(ctx context.Context) []error {
 	reg.ModeGetter = func() string { return string(a.ToolMode()) }
 	reg.SessionGetter = a.sessionID
 
+	a.mu.Lock()
 	a.Plugins = reg
+	a.mu.Unlock()
 	if a.Cfg != nil {
 		if a.Cfg.Exec != nil {
-			a.Cfg.Exec.Plugins = reg
+			a.Cfg.Exec.SetPlugins(reg)
 		}
 		var mcpTools []llm.ToolDef
 		if a.MCP != nil {
@@ -58,14 +60,16 @@ func (a *App) ReloadPlugins(ctx context.Context) []error {
 		if a.TeamMode() {
 			all = append(all, tools.TeamToolDefs()...)
 		}
+		a.mu.Lock()
 		a.allTools = all
 		system := ""
 		if a.baseSystem != "" {
 			system = a.baseSystem + agent.BuildDeferredDirectory(deferred)
 		}
+		a.mu.Unlock()
 		// Atomic swap; also clears the searched-deferred set so tools
 		// re-registered with changed schemas must be searched again.
-		a.Cfg.ReplaceToolRegistry(a.allTools, deferred, system)
+		a.Cfg.ReplaceToolRegistry(all, deferred, system)
 	}
 	for _, err := range errs {
 		fmt.Fprintf(os.Stderr, "warning: plugin: %v\n", err)

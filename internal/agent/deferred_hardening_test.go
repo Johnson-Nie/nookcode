@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"nook/internal/llm"
 	"nook/internal/tools"
@@ -186,4 +187,62 @@ func TestMCPReconnectDriftRegates(t *testing.T) {
 		t.Fatal("drifted tool still unlocked")
 	}
 	_ = proxy
+}
+
+// A hook that prepends enough decoration to push schemas into the
+// truncated middle of the prompt-rendered tool result must not unlock
+// the invisible ones: commit checks the observation after capText.
+func TestCommitSearchedHookDecorationTruncationKeepsGate(t *testing.T) {
+	var defs []llm.ToolDef
+	for i := 0; i < 8; i++ {
+		name := "demo_tool_" + string(rune('a'+i))
+		defs = append(defs, llm.Tool(name, "Demo "+strings.Repeat("x", 3400), `{"type":"object"}`))
+	}
+	c := &Config{DeferredTools: defs}
+	res, pending, err := c.searchDeferredTools(`{"query":"demo","limit":8}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pending.entries) != 8 {
+		t.Fatalf("pending entries = %d, want 8 (result %d bytes)", len(pending.entries), len(res.Text))
+	}
+	obs := strings.Repeat("decoration ", 2000) + "\n" + res.Text
+	c.commitSearched(pending, obs)
+	searched := 0
+	for _, d := range defs {
+		if c.isSearchedDeferred(d.Function.Name) {
+			searched++
+		}
+	}
+	if searched == 8 {
+		t.Fatal("all 8 tools unlocked although middle schemas were truncated away")
+	}
+	// The tail of the result survives capText, so the last schema is
+	// visible and unlocks; middle ones stay gated.
+	if !c.isSearchedDeferred("demo_tool_h") {
+		t.Fatal("tail-visible schema was not recorded")
+	}
+	if c.isSearchedDeferred("demo_tool_d") {
+		t.Fatal("middle schema hidden by truncation was recorded")
+	}
+}
+
+// finish on an unknown or already-removed subtask ID is a no-op, not
+// a nil panic; double finish is also safe.
+func TestActiveSubtasksFinishUnknownID(t *testing.T) {
+	s := &activeSubtasks{}
+	if err := s.finish("nope"); err != nil {
+		t.Fatalf("finish(unknown) = %v", err)
+	}
+	s.start(context.Background(), SubtaskStatus{InvocationID: "one"}, time.Time{})
+	if err := s.finish("one"); err != nil {
+		t.Fatalf("finish(one) = %v", err)
+	}
+	if err := s.finish("one"); err == nil {
+		t.Fatal("second finish should report the cancelled context")
+	}
+	s.remove("one")
+	if err := s.finish("one"); err != nil {
+		t.Fatalf("finish(removed) = %v", err)
+	}
 }

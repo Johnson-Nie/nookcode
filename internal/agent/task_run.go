@@ -296,7 +296,7 @@ func (t *taskRun) settleNoToolCalls(assistant llm.Message, canContinue, collecte
 }
 
 func (t *taskRun) checkStopHooks() (bool, error) {
-	if t.ctx.Err() != nil || t.c.Exec == nil || (t.c.Exec.Plugins == nil && t.c.Exec.Hooks == nil) {
+	if t.ctx.Err() != nil || t.c.Exec == nil || (t.c.Exec.PluginsSnapshot() == nil && t.c.Exec.Hooks == nil) {
 		return false, nil
 	}
 	t.c.verificationTouch(t.ctx)
@@ -305,8 +305,8 @@ func (t *taskRun) checkStopHooks() (bool, error) {
 		sessionID = t.c.Session.ID
 	}
 	reason := ""
-	if t.c.Exec.Plugins != nil {
-		reason = t.c.Exec.Plugins.RunStopHooks(t.ctx, sessionID, t.lastText)
+	if plugins := t.c.Exec.PluginsSnapshot(); plugins != nil {
+		reason = plugins.RunStopHooks(t.ctx, sessionID, t.lastText)
 	}
 	if reason == "" && t.c.Exec.Hooks != nil {
 		if _, err := t.c.Exec.Hooks.Run(t.ctx, hooks.Payload{
@@ -497,8 +497,8 @@ func (t *taskRun) executeToolCall(assistant *llm.Message, assistantIdx, i int, o
 
 	t.c.verificationTouch(t.ctx)
 	pluginRewrote := false
-	if t.c.Exec != nil && t.c.Exec.Plugins != nil {
-		newArgs, deny := t.c.Exec.Plugins.RunToolCallHooks(t.ctx, tc.Function.Name, argsJSON)
+	if plugins := t.c.Exec.PluginsSnapshot(); plugins != nil {
+		newArgs, deny := plugins.RunToolCallHooks(t.ctx, tc.Function.Name, argsJSON)
 		if deny != "" {
 			t.denyPolicyTool(*tc, tc.Function.Name, argsJSON, tools.AuditSourcePlugin,
 				deny, "plugin denied tool call",
