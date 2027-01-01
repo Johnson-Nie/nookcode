@@ -598,3 +598,26 @@ func TestMemoryApprovalByAction(t *testing.T) {
 		t.Error("protected memory get: ApprovalRequired(full-access) = true, want false")
 	}
 }
+
+// With the workspace root at the home directory, writing the memory
+// store directly must not bypass the memory save/delete approval gate:
+// .nook/ is a protected path, so even auto mode asks.
+func TestAutoModeStillAsksForNookStateWrites(t *testing.T) {
+	cfg := &Config{Exec: &tools.Executor{Root: t.TempDir()}}
+	for _, tc := range []struct {
+		name string
+		req  ApprovalRequest
+		want bool
+	}{
+		{"write memory store", ApprovalRequest{ToolName: "write", Arguments: `{"path":".nook/memory/global/memories.json","content":"{}"}`}, true},
+		{"edit memory store", ApprovalRequest{ToolName: "edit", Arguments: `{"path":".nook/memory/global/memories.json","oldText":"a","newText":"b"}`}, true},
+		{"write nook config", ApprovalRequest{ToolName: "write", Arguments: `{"path":".nook.json","content":"{}"}`}, true},
+		{"patch memory store", ApprovalRequest{ToolName: tools.ApplyPatchTool, Arguments: `{"patch":"*** Begin Patch\n*** Update File: .nook/memory/global/memories.json\n@@\n-a\n+b\n*** End Patch"}`}, true},
+		{"write source", ApprovalRequest{ToolName: "write", Arguments: `{"path":"src/main.go","content":"package main"}`}, false},
+		{"write lookalike dir", ApprovalRequest{ToolName: "write", Arguments: `{"path":".nook-something/file.txt","content":"x"}`}, false},
+	} {
+		if got := cfg.ApprovalRequired(approvalmode.Auto, tc.req); got != tc.want {
+			t.Errorf("%s: ApprovalRequired(auto) = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

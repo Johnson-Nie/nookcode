@@ -36,7 +36,7 @@ func protectedTarget(root string, target *fileguard.Target) bool {
 			return true
 		}
 	}
-	return protectedSpelling(root, target.Path) || target.Touches(".nook.json", false) || target.Touches(".git", true) || target.Touches(".agents/plugins", true) || target.Touches(".agents/agents", true)
+	return protectedSpelling(root, target.Path) || target.Touches(".nook.json", false) || target.Touches(".nook", true) || target.Touches(".git", true) || target.Touches(".agents/plugins", true) || target.Touches(".agents/agents", true)
 }
 
 func (m *Mutation) Close() error { return m.target.Close() }
@@ -56,7 +56,7 @@ func (e *Executor) mutationTarget(ctx context.Context, path string) (*fileguard.
 	return m.target, nil
 }
 
-// IsProtectedWorkspacePath reports whether path points to harness config,
+// IsProtectedWorkspacePath reports whether path points to harness config/state (.nook/),
 // plugins, or git internals that should always require explicit approval.
 func IsProtectedWorkspacePath(root, path string) bool {
 	if protectedSpelling(root, path) {
@@ -105,6 +105,7 @@ func isProtectedRel(rel string) bool {
 		rel = strings.Join(parts, "/")
 	}
 	return rel == ".nook.json" ||
+		rel == ".nook" || strings.HasPrefix(rel, ".nook/") ||
 		rel == ".git" || strings.HasPrefix(rel, ".git/") ||
 		rel == ".agents/plugins" || strings.HasPrefix(rel, ".agents/plugins/") ||
 		rel == ".agents/agents" || strings.HasPrefix(rel, ".agents/agents/")

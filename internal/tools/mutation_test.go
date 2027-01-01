@@ -222,3 +222,35 @@ func TestConcurrentAliasSwapsCannotBypassProtectedMutationPolicy(t *testing.T) {
 		t.Fatal("race fixture did not swap any aliases")
 	}
 }
+
+func TestProtectedNookStateDirectory(t *testing.T) {
+	root := t.TempDir()
+	for _, path := range []string{
+		".nook", ".nook/memory/global/memories.json",
+		".nook/memory/projects/abc/memories.json", ".NOOK/config.json",
+		".nook.json",
+	} {
+		if !IsProtectedWorkspacePath(root, path) {
+			t.Errorf("IsProtectedWorkspacePath(%q) = false, want true", path)
+		}
+	}
+	// Only the root-level state directory is protected, matching the
+	// .git/.agents philosophy; lookalike and nested names stay free.
+	for _, path := range []string{
+		".nook-something/file.txt", ".nook.json.bak",
+		"src/main.go", "sub/.nook/memory/global/memories.json",
+	} {
+		if IsProtectedWorkspacePath(root, path) {
+			t.Errorf("IsProtectedWorkspacePath(%q) = true, want false", path)
+		}
+	}
+	e := &Executor{Root: root}
+	m, err := e.PrepareMutation(".nook/memory/global/memories.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	if !m.Protected {
+		t.Fatal("mutation into .nook/ classified as unprotected")
+	}
+}

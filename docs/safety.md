@@ -5,7 +5,10 @@ ask first, as do memory `save`/`delete` calls (project and global scope
 alike, since they persist across sessions). Plain mode reads the answer
 from stdin, the TUI shows a dialog, and RPC waits for its client. Read,
 grep, glob, `load_skill` and memory `get`/`list`/`search` are exempt.
-Print mode (`-p`) refuses any call that would ask the user.
+Print mode (`-p`) refuses any call that would ask the user. Protected
+paths (`.nook.json`, the `.nook/` state directory — including memory
+files when the workspace root is the home directory — `.git/`, and
+`.agents/plugins|agents/`) ask even in `auto` mode.
 
 In `approve-for-me` mode, the same calls that ask above — including
 memory `save`/`delete` — go to a reviewer instead of the user: the
