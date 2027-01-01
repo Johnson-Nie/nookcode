@@ -103,7 +103,7 @@ func requestQuote(text string) string {
 func conversationSettled(msgs []llm.Message) bool {
 	for _, m := range slices.Backward(msgs) {
 		switch m.Kind {
-		case "checkpoint", "turn_context", guidanceMessageKind, retainedNoticeKind, emptyReplyRetryKind:
+		case "checkpoint", "turn_context", guidanceMessageKind, retainedNoticeKind:
 			continue
 		}
 		if m.Role == "system" {

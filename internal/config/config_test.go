@@ -851,7 +851,4 @@ func TestConfigExampleJSONValid(t *testing.T) {
 	if f.MaxLLMAttempts == nil || *f.MaxLLMAttempts != 4 {
 		t.Fatalf("example maxLLMAttempts did not decode: %+v", f.MaxLLMAttempts)
 	}
-	if f.EmptyReplyRetries == nil || *f.EmptyReplyRetries != 3 {
-		t.Fatalf("example emptyReplyRetries did not decode: %+v", f.EmptyReplyRetries)
-	}
 }

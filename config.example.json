@@ -31,7 +31,6 @@
   "disabledTools": [],
   "eagerTools": [],
   "maxLLMAttempts": 4,
-  "emptyReplyRetries": 3,
   "bashOutputInlineMaxBytes": 8192,
   "bashOutputHeadLines": 10,
   "bashOutputTailLines": 30,

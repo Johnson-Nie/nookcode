@@ -157,14 +157,11 @@ func toGeminiContents(messages []Message) (*geminiContent, []geminiContent) {
 			for _, f := range m.Files {
 				appendPart("user", geminiPart{Text: f.PromptText()})
 			}
-			for _, doc := range m.Documents {
-				appendPart("user", geminiPart{Text: doc.PromptText()})
-			}
 			if text := unavailableImageText(m); text != "" {
 				appendPart("user", geminiPart{Text: text})
 			}
 		case "assistant":
-			if strings.TrimSpace(m.Content) != "" {
+			if m.Content != "" {
 				appendPart("model", geminiPart{Text: m.Content})
 			}
 			for _, tc := range m.ToolCalls {

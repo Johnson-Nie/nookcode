@@ -250,7 +250,12 @@ func toAnthropicMessages(messages []Message) ([]anthropicSystemBlock, []anthropi
 			// Images first, then the text: the same order as the
 			// direct probe that verified Agents-A1 image input.
 			for _, img := range imageParts(m) {
-				appendBlock("user", AnthropicContentBlock{Type: "image", Source: &anthropicImageSource{Type: "base64", MediaType: img.MediaType, Data: img.Data}})
+				appendBlock("user", AnthropicContentBlock{
+					Type: "image",
+					Source: &anthropicImageSource{
+						Type: "base64", MediaType: img.MediaType, Data: img.Data,
+					},
+				})
 			}
 			if m.Content != "" {
 				appendBlock("user", AnthropicContentBlock{Type: "text", Text: m.Content})
@@ -258,23 +263,20 @@ func toAnthropicMessages(messages []Message) ([]anthropicSystemBlock, []anthropi
 			for _, f := range m.Files {
 				appendBlock("user", AnthropicContentBlock{Type: "text", Text: f.PromptText()})
 			}
-			for _, doc := range m.Documents {
-				appendBlock("user", AnthropicContentBlock{Type: "text", Text: doc.PromptText()})
-			}
 			if text := unavailableImageText(m); text != "" {
 				appendBlock("user", AnthropicContentBlock{Type: "text", Text: text})
 			}
 		case "assistant":
 			if len(m.AnthropicContent) > 0 {
 				for _, block := range anthropicReplayBlocks(m) {
-					if block.Type == "text" && strings.TrimSpace(block.Text) == "" {
+					if block.Type == "text" && block.Text == "" {
 						continue
 					}
 					appendBlock("assistant", block)
 				}
 				continue
 			}
-			if strings.TrimSpace(m.Content) != "" {
+			if m.Content != "" {
 				appendBlock("assistant", AnthropicContentBlock{Type: "text", Text: m.Content})
 			}
 			for _, tc := range m.ToolCalls {

@@ -455,7 +455,6 @@ func SetupContext(ctx context.Context, p Params) (*App, error) {
 		MaxSteps:              resolveMaxSteps(p.MaxSteps, cfg.MaxSteps),
 		MaxFailedFixAttempts:  resolveMaxFailedFixAttempts(cfg.MaxFailedFixAttempts),
 		MaxLLMAttempts:        resolveMaxLLMAttempts(cfg.MaxLLMAttempts),
-		EmptyReplyRetries:     cfg.EmptyReplyRetries,
 		MaxBackgroundSubtasks: resolveMaxBackgroundSubtasks(cfg.MaxBackgroundSubtasks),
 		SubtaskMaxSteps:       resolveSubtaskMaxSteps(cfg.SubtaskMaxSteps),
 		SubtaskTimeout:        resolveSubtaskTimeout(cfg.SubtaskTimeoutSeconds),

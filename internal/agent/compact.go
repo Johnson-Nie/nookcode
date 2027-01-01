@@ -540,28 +540,6 @@ func (c *Config) FreshTurnFits(task, turnContext llm.Message) bool {
 	return c.checkpointContextFits([]llm.Message{task, turnContext}, c.eagerTools())
 }
 
-// FreshTurnFitsWithLimit is FreshTurnFits against a prospective context
-// limit and output reservation, for vetting a model switch before it is
-// applied: pending attachments that fit the current window must not wedge
-// every later turn after switching to a smaller one. outputLimit must be
-// the target model's reservation, not the current client's: switching to
-// a larger-output model shrinks the input budget even at the same window,
-// and switching to a smaller-output one grows it.
-func (c *Config) FreshTurnFitsWithLimit(task, turnContext llm.Message, limit, outputLimit int) bool {
-	if limit <= 0 {
-		return true
-	}
-	budget := CompactTrigger(limit)
-	if outputLimit > 0 {
-		budget = min(budget, limit-outputLimit)
-	}
-	msgs := []llm.Message{task, turnContext}
-	if !slices.ContainsFunc(msgs, func(m llm.Message) bool { return m.Role == "system" }) {
-		msgs = append([]llm.Message{{Role: "system", Content: c.systemPrompt() + verificationInstructions(c.Verification)}}, msgs...)
-	}
-	return estimatePromptTokens(c.promptView(msgs), c.eagerTools()) < budget
-}
-
 func (c *Config) checkpointContextFits(msgs []llm.Message, defs []llm.ToolDef) bool {
 	return c.checkpointContextFitsBudget(msgs, defs, c.contextBudget())
 }
@@ -605,10 +583,7 @@ func (c *Config) commitCheckpointWithStats(msgs []llm.Message, usage llm.Usage, 
 	if !c.checkpointContextFits(msgs, defs) {
 		return nil, usage, fmt.Errorf("preserved checkpoint exceeds context input budget; reduce the task or select a larger context window")
 	}
-	// The durable marker never carries the transient empty-reply re-prompt;
-	// the in-memory replacement below keeps it for the retry request.
-	persisted := withoutEmptyReplyRetries(replacement)
-	if c.Session != nil && !session.CheckpointFits(persisted) {
+	if c.Session != nil && !session.CheckpointFits(replacement) {
 		return nil, usage, fmt.Errorf("preserved checkpoint exceeds session record limit")
 	}
 	archive := ""
@@ -618,10 +593,9 @@ func (c *Config) commitCheckpointWithStats(msgs []llm.Message, usage llm.Usage, 
 			archiveName = fmt.Sprintf("%s-pre-compact-%d", c.Session.ID, time.Now().UnixNano())
 		}
 		stampCompactArchive(replacement, strings.TrimPrefix(archiveName, c.Session.ID+"-"))
-		persisted = withoutEmptyReplyRetries(replacement)
 		archive, err = c.Session.ArchiveCopy(archiveName)
 		if err == nil {
-			err = c.Session.MarkCompactMessages(persisted)
+			err = c.Session.MarkCompactMessages(replacement)
 		}
 		if err != nil {
 			return nil, usage, err
@@ -633,20 +607,17 @@ func (c *Config) commitCheckpointWithStats(msgs []llm.Message, usage llm.Usage, 
 		c.compactThrash.noteCompacted()
 	}
 	out := append(system, replacement...)
-	// Stats describe the durable checkpoint, consistently excluding the
-	// transient empty-reply re-prompt that only the in-memory copy keeps.
-	statsMsgs := append(append([]llm.Message{}, system...), persisted...)
-	afterView := c.promptView(c.requestMessagesForEstimate(statsMsgs))
-	stats.AfterMessages = len(persisted)
+	afterView := c.promptView(c.requestMessagesForEstimate(out))
+	stats.AfterMessages = len(replacement)
 	stats.AfterTokens = estimatePromptTokens(afterView, defs)
 	stats.AfterParts = estimateCompactBreakdown(afterView, defs)
-	stats.SummaryText, stats.SummaryTrunc, stats.RetainedCount = extractCompactSummaryPreview(persisted)
+	stats.SummaryText, stats.SummaryTrunc, stats.RetainedCount = extractCompactSummaryPreview(replacement)
 	stats.Archive = archive
 	stats.SummaryTokens = usage.CompletionTokens
 	stats.DurationMS = time.Since(started).Milliseconds()
 	c.LastCompactStats = &stats
 	if c.OnCompact != nil {
-		c.OnCompact(persisted, usage, archive)
+		c.OnCompact(replacement, usage, archive)
 	}
 	return out, usage, nil
 }
