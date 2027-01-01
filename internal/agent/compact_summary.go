@@ -120,7 +120,7 @@ func buildCompactPromptForState(history []llm.Message, extras []string, maxBytes
 			m.Content = subtaskContextText(m, i == newestReceipt)
 		}
 		switch {
-		case m.Role == "system", m.Kind == "checkpoint", m.Kind == ledgerKind, m.Kind == summaryKind, m.Kind == retainedNoticeKind:
+		case m.Role == "system", m.Kind == "checkpoint", m.Kind == ledgerKind, m.Kind == summaryKind, m.Kind == retainedNoticeKind, m.Kind == emptyReplyRetryKind:
 			continue
 		}
 		entryLimit := min(summaryEntryBytes(maxBytes), remaining)
@@ -192,6 +192,14 @@ func summaryEntry(m llm.Message, limit, toolBytes int, preserveText bool) (strin
 			break
 		}
 		b.WriteString(truncateForSummary(file.PromptText(), min(2048, remaining-1)))
+		b.WriteByte('\n')
+	}
+	for _, doc := range m.Documents {
+		remaining := limit - b.Len()
+		if remaining < 128 {
+			break
+		}
+		b.WriteString(truncateForSummary(doc.PromptText(), min(2048, remaining-1)))
 		b.WriteByte('\n')
 	}
 	if preserveText && m.Role != "tool" && b.Len() > limit {

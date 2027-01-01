@@ -241,6 +241,7 @@ func (c *Config) runTask(ctx context.Context, history []llm.Message, reviewInten
 			continue
 		}
 
+		batchStart := len(t.msgs)
 		for i := range assistant.ToolCalls {
 			t.maybeStartReadOnlyPrefetch(assistant.ToolCalls, i)
 			action, err := t.executeToolCall(&assistant, assistantIdx, i, offeredGuidance, canContinue)
@@ -253,6 +254,12 @@ func (c *Config) runTask(ctx context.Context, history []llm.Message, reviewInten
 			}
 		}
 		t.stopReadOnlyPrefetch()
+		// Only a batch that actually executed a tool successfully counts as
+		// progress: denied, skipped, deferred or failed calls must not reset
+		// the consecutive empty-reply counter.
+		if toolBatchMadeProgress(t.msgs[batchStart:]) {
+			t.emptyReplyRetries = 0
+		}
 
 		if ctx.Err() == nil {
 			if stopped, err := t.drainIfBlocked(false); stopped {

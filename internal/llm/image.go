@@ -55,13 +55,16 @@ type chatWireMessage struct {
 func toChatWireMessage(m Message) chatWireMessage {
 	if len(m.Images) == 0 {
 		content := m.Content
-		if m.Role == "user" && len(m.Files) > 0 {
+		if m.Role == "user" && (len(m.Files) > 0 || len(m.Documents) > 0) {
 			var texts []string
 			if content != "" {
 				texts = append(texts, content)
 			}
 			for _, file := range m.Files {
 				texts = append(texts, file.PromptText())
+			}
+			for _, doc := range m.Documents {
+				texts = append(texts, doc.PromptText())
 			}
 			content = strings.Join(texts, "\n\n")
 		}
@@ -74,6 +77,9 @@ func toChatWireMessage(m Message) chatWireMessage {
 	if m.Role == "user" {
 		for _, f := range m.Files {
 			parts = append(parts, map[string]any{"type": "text", "text": f.PromptText()})
+		}
+		for _, doc := range m.Documents {
+			parts = append(parts, map[string]any{"type": "text", "text": doc.PromptText()})
 		}
 	}
 	for _, img := range m.Images {
@@ -110,13 +116,79 @@ func unavailableImageText(m Message) string {
 	return strings.Join(parts, "\n")
 }
 
-// toChatWireMessages converts a whole history.
+// toChatWireMessages converts a whole history. Empty text-only assistant
+// turns are dropped, matching the Anthropic/Gemini/Responses conversions:
+// an empty reply that is being re-prompted stays in the persisted history,
+// but strict OpenAI-compatible endpoints reject or degrade on consecutive
+// empty assistant messages, and the turn carries no information on this
+// wire (thinking blocks and refusal text are not sent here either).
+// Assistant turns with tool calls, images or files are always kept, so
+// tool-call pairing is unaffected. User turns made consecutive by dropping
+// an empty assistant turn between them (e.g. task + empty-reply re-prompt)
+// merge into one user message, like the Anthropic/Gemini conversions, so
+// strict endpoints never see back-to-back user roles there; text, file and
+// image parts keep their order. Naturally consecutive user turns (e.g.
+// checkpoint + task) keep their existing wire shape.
 func toChatWireMessages(messages []Message) []chatWireMessage {
 	out := make([]chatWireMessage, 0, len(messages))
+	mergeUser := false // an empty assistant turn was dropped after a user turn
 	for _, m := range messages {
-		out = append(out, toChatWireMessage(m))
+		if m.Role == "assistant" && strings.TrimSpace(m.Content) == "" &&
+			len(m.ToolCalls) == 0 && len(m.Images) == 0 && len(m.Files) == 0 {
+			if len(out) > 0 && out[len(out)-1].Role == "user" {
+				mergeUser = true
+			}
+			continue
+		}
+		wire := toChatWireMessage(m)
+		if mergeUser && wire.Role == "user" && len(wire.ToolCalls) == 0 && wire.ToolCallID == "" &&
+			len(out) > 0 && out[len(out)-1].Role == "user" &&
+			len(out[len(out)-1].ToolCalls) == 0 && out[len(out)-1].ToolCallID == "" {
+			out[len(out)-1].Content = mergeChatUserContent(out[len(out)-1].Content, wire.Content)
+			continue // keep merging the chain until a non-user turn
+		}
+		mergeUser = false
+		out = append(out, wire)
 	}
 	return out
+}
+
+// mergeChatUserContent joins two user message contents: plain strings stay
+// a plain string; if either side carries parts (images/files), both sides
+// normalise to parts in order.
+func mergeChatUserContent(a, b any) any {
+	as, aStr := a.(string)
+	bs, bStr := b.(string)
+	if aStr && bStr {
+		switch {
+		case as == "":
+			return bs
+		case bs == "":
+			return as
+		default:
+			return as + "\n\n" + bs
+		}
+	}
+	parts := chatContentParts(a)
+	parts = append(parts, chatContentParts(b)...)
+	if len(parts) == 0 {
+		return ""
+	}
+	return parts
+}
+
+func chatContentParts(content any) []any {
+	switch c := content.(type) {
+	case string:
+		if c == "" {
+			return nil
+		}
+		return []any{map[string]any{"type": "text", "text": c}}
+	case []any:
+		return append([]any{}, c...)
+	default:
+		return nil
+	}
 }
 
 // imageParts renders the image parts of a message for the

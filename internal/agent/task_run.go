@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"nook/internal/approvalmode"
@@ -32,6 +31,8 @@ type taskRun struct {
 	total             llm.Usage
 	lastText          string
 	stopBlocks        int
+	emptyReplyRetries int
+	emptyReplyTotal   int
 	warnOnDoomLoop    bool
 	prefetch          *readOnlyPrefetch
 }
@@ -244,16 +245,8 @@ func (t *taskRun) settleNoToolCalls(assistant llm.Message, canContinue, collecte
 		_, _, err := t.finishBlocked()
 		return true, false, err
 	}
-	if assistant.Refusal != "" || assistant.FinishReason == "refusal" || assistant.FinishReason == "content_filter" || strings.TrimSpace(t.lastText) == "" {
-		message := "model returned an empty answer without tool calls"
-		if assistant.Refusal != "" || assistant.FinishReason == "refusal" || assistant.FinishReason == "content_filter" {
-			message = "model refused the request"
-			if assistant.Refusal != "" {
-				message += ": " + assistant.Refusal
-			}
-		}
-		_, _, err := t.fail(TerminalError, fmt.Errorf("%s", message))
-		return true, false, err
+	if handled, finished, breakToCap, err := t.settleRefusalOrEmpty(assistant, canContinue); handled {
+		return finished, breakToCap, err
 	}
 
 	if vetoed, err := t.checkStopHooks(); err != nil {
