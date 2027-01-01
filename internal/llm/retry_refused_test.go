@@ -12,7 +12,7 @@ func TestAPITransientErrorBodyMentioningConnectionRefusedIsRetryable(t *testing.
 			Status:     "Bad Gateway",
 			Body:       `upstream connect error or disconnect/reset before headers. reset reason: Connection refused`,
 		}
-		if isConnectionRefused(err) {
+		if IsConnectionRefused(err) {
 			t.Fatalf("status %d: API body must not be classified as connection refused", status)
 		}
 		if !IsRetryable(err) {
@@ -23,13 +23,13 @@ func TestAPITransientErrorBodyMentioningConnectionRefusedIsRetryable(t *testing.
 	if IsRetryable(quota) {
 		t.Fatal("quota-exhausted API body must stay non-retryable")
 	}
-	if isConnectionRefused(quota) {
+	if IsConnectionRefused(quota) {
 		t.Fatal("quota API body must not be classified as connection refused")
 	}
 }
 
 func TestConnectionRefusedRequiresTransportError(t *testing.T) {
-	if isConnectionRefused(errors.New("dial tcp: connection refused")) {
+	if IsConnectionRefused(errors.New("dial tcp: connection refused")) {
 		t.Fatal("plain error text must not be classified as connection refused")
 	}
 	if IsRetryable(errors.New("dial tcp: connection refused")) {

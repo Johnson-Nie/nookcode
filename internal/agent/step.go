@@ -34,6 +34,12 @@ func (c *Config) maxLLMAttempts() int {
 // (2s, 4s, 8s of backoff) instead of failing fast.
 const dnsNotFoundMaxAttempts = 4
 
+// connectionRefusedMaxAttempts bounds retries of a refused TCP dial: exactly
+// one retry, so a provider restart or proxy auto-start race can recover,
+// while a stopped local proxy still fails after one short backoff instead of
+// consuming the full maxLLMAttempts budget.
+const connectionRefusedMaxAttempts = 2
+
 // maxFailedFixAttempts returns the consecutive-failure budget.
 func (c *Config) maxFailedFixAttempts() int {
 	if c.MaxFailedFixAttempts <= 0 {
@@ -48,9 +54,12 @@ func (c *Config) maxFailedFixAttempts() int {
 // min(max(retryAfter, cappedBackoff), 60s): a short Retry-After never
 // shortens a longer exponential backoff, and long ones cap at 60s.
 func retryDelay(attempt int, retryAfter time.Duration) time.Duration {
-	d := time.Duration(1<<uint(attempt)) * time.Second
-	if d > 16*time.Second {
-		d = 16 * time.Second
+	// Clamp before shifting: a programmatic MaxLLMAttempts has no config
+	// validation cap, and 1<<attempt overflows to a negative delay for
+	// large attempts, which would busy-loop.
+	d := 16 * time.Second
+	if attempt < 4 {
+		d = time.Duration(1<<uint(max(attempt, 1))) * time.Second
 	}
 	if retryAfter <= 0 {
 		return d
@@ -125,6 +134,9 @@ func (c *Config) streamStepWithClient(ctx context.Context, client *llm.Client, o
 		budget := attempts
 		if llm.IsDNSNotFound(err) && budget > dnsNotFoundMaxAttempts {
 			budget = dnsNotFoundMaxAttempts
+		}
+		if llm.IsConnectionRefused(err) && budget > connectionRefusedMaxAttempts {
+			budget = connectionRefusedMaxAttempts
 		}
 		retry := !doneSeen && !contextOverflow && ctx.Err() == nil && llm.IsRetryable(err) && attempt < budget
 		var protocolErr *llm.ProtocolError

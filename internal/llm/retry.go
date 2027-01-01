@@ -43,6 +43,13 @@ type DNSNotFoundTransportError string
 
 func (e DNSNotFoundTransportError) Error() string { return string(e) }
 
+// ConnectionRefusedTransportError retains a supervisor transport's
+// connection-refused classification across the investigation pipe, so the
+// worker applies the same one-retry budget as a direct refused dial.
+type ConnectionRefusedTransportError string
+
+func (e ConnectionRefusedTransportError) Error() string { return string(e) }
+
 // IsDNSNotFound reports whether err is a name-resolution failure for a host
 // that does not exist (NXDOMAIN / "no such host"). It is retried with a small
 // bounded budget rather than failing fast: on macOS a brief offline period
@@ -60,6 +67,12 @@ func IsDNSNotFound(err error) bool {
 	return errors.As(err, &transport)
 }
 
+// maxRetryAfterHint clamps provider retry hints before they are converted
+// to a Duration, so an absurd header value cannot overflow into a negative
+// or tiny delay. The effective sleep is capped much lower (60s) by the
+// caller's backoff; this only keeps the parsed hint sane.
+const maxRetryAfterHint = 10 * time.Minute
+
 // parseRetryAfter reads a Retry-After header as either delta-seconds or an
 // RFC 7231 HTTP-date. Past dates and unparsable values return zero duration.
 func parseRetryAfter(h string) time.Duration {
@@ -67,9 +80,12 @@ func parseRetryAfter(h string) time.Duration {
 	if h == "" {
 		return 0
 	}
-	if n, err := strconv.Atoi(h); err == nil {
+	if n, err := strconv.ParseInt(h, 10, 64); err == nil {
 		if n < 0 {
 			return 0
+		}
+		if n > int64(maxRetryAfterHint/time.Second) {
+			return maxRetryAfterHint
 		}
 		return time.Duration(n) * time.Second
 	}
@@ -78,7 +94,7 @@ func parseRetryAfter(h string) time.Duration {
 		if d < 0 {
 			return 0
 		}
-		return d
+		return min(d, maxRetryAfterHint)
 	}
 	return 0
 }
@@ -91,6 +107,9 @@ func parseRetryAfterMS(h string) time.Duration {
 	n, err := strconv.ParseInt(h, 10, 64)
 	if err != nil || n <= 0 {
 		return 0
+	}
+	if n > int64(maxRetryAfterHint/time.Millisecond) {
+		return maxRetryAfterHint
 	}
 	return time.Duration(n) * time.Millisecond
 }
@@ -106,20 +125,37 @@ func retryAfterHeaders(h http.Header) time.Duration {
 }
 
 // isQuotaExhausted identifies hard quota/billing exhaustion (as opposed to a
-// transient per-minute rate limit), which retrying cannot fix.
+// transient per-minute rate limit), which retrying cannot fix. Matching is
+// restricted to typed provider errors with a status that hard quota is
+// actually reported with: substring-matching any error text killed
+// transient 429s whose body mentioned a per-window "usage limit" (often
+// sent with Retry-After), and gateway 5xx bodies quoting upstream quota
+// wording. "usage limit" is deliberately not a needle for the same reason.
 func isQuotaExhausted(err error) bool {
 	if err == nil {
 		return false
 	}
-	text := err.Error()
+	var status int
+	var text string
 	var api *APIError
-	if errors.As(err, &api) {
-		text = api.Body
+	var stream *StreamError
+	switch {
+	case errors.As(err, &api):
+		status, text = api.StatusCode, api.Body
+	case errors.As(err, &stream):
+		status, text = stream.StatusCode, stream.Type+" "+stream.Code+" "+stream.Message
+	default:
+		return false
+	}
+	switch status {
+	case 400, 402, 403, 429:
+	default:
+		return false
 	}
 	text = strings.ToLower(text)
 	for _, needle := range []string{
 		"insufficient_quota", "insufficient quota", "credit balance",
-		"usage limit", "insufficient balance",
+		"insufficient balance",
 		"额度已用完", "额度不足", "余额不足",
 	} {
 		if strings.Contains(text, needle) {
@@ -143,13 +179,19 @@ func IsRetryable(err error) bool {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return false
 	}
-	// Quota exhaustion and refused TCP ports do not recover within a backoff
-	// window (e.g. local proxy not started). Refusal is classified from
-	// transport errors only: a gateway 502/503 response body that mentions
-	// "connection refused" is still a transient API error. DNS "no such host"
-	// is retryable (see IsDNSNotFound); agent.streamStep caps its attempts.
-	if isQuotaExhausted(err) || isConnectionRefused(err) {
+	// Quota exhaustion does not recover within a backoff window. A refused
+	// TCP port usually does not either (e.g. local proxy not started), but a
+	// provider restart or proxy auto-start race recovers in seconds, so
+	// refusal is retryable and agent.streamStep caps it at one retry.
+	// Refusal is classified from transport errors only: a gateway 502/503
+	// response body that mentions "connection refused" is still a transient
+	// API error. DNS "no such host" is retryable (see IsDNSNotFound);
+	// agent.streamStep caps its attempts too.
+	if isQuotaExhausted(err) {
 		return false
+	}
+	if IsConnectionRefused(err) {
+		return true
 	}
 	var runaway *RunawayToolInputError
 	var reasoning *ReasoningLoopError

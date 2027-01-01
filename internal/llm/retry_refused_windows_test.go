@@ -10,18 +10,18 @@ import (
 	"testing"
 )
 
-func TestConnectionRefusedWindowsWSAECONNREFUSEDIsNotRetryable(t *testing.T) {
+func TestConnectionRefusedWindowsWSAECONNREFUSEDIsRetryable(t *testing.T) {
 	for _, err := range []error{
 		syscall.Errno(10061),
 		syscall.ECONNREFUSED,
 		&net.OpError{Op: "dial", Net: "tcp", Err: &os.SyscallError{Syscall: "connect", Err: syscall.Errno(10061)}},
 		&net.OpError{Op: "dial", Net: "tcp", Err: errors.New("wsarecv: An existing connection was forcibly closed; actively refused it")},
 	} {
-		if !isConnectionRefused(err) {
+		if !IsConnectionRefused(err) {
 			t.Fatalf("Windows refusal error not classified: %v", err)
 		}
-		if IsRetryable(err) {
-			t.Fatalf("Windows refusal error must not be retryable: %v", err)
+		if !IsRetryable(err) {
+			t.Fatalf("Windows refusal error must be retryable (one retry, capped by caller): %v", err)
 		}
 	}
 	api := &APIError{StatusCode: 503, Status: "Service Unavailable", Body: "upstream Connection refused"}

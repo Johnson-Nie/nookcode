@@ -91,6 +91,9 @@ type providerFrame struct {
 	// DNSNotFound keeps a supervisor's net.DNSError{IsNotFound: true}
 	// classification across the pipe so the worker bounds its retries.
 	DNSNotFound bool `json:",omitempty"`
+	// ConnectionRefused keeps a supervisor's refused-dial classification
+	// across the pipe so the worker applies the one-retry budget.
+	ConnectionRefused bool `json:",omitempty"`
 }
 
 func relayProviderPost(ctx context.Context, client *llm.Client, id string, post *providerPost, slots chan struct{}) <-chan *providerFrame {
@@ -137,6 +140,7 @@ func relayProviderPost(ctx context.Context, client *llm.Client, id string, post 
 			end.Error = err.Error()
 			end.Retryable = llm.IsRetryable(err)
 			end.DNSNotFound = llm.IsDNSNotFound(err)
+			end.ConnectionRefused = llm.IsConnectionRefused(err)
 		}
 		send(end)
 	}()
@@ -211,6 +215,9 @@ func (x *providerExchange) next() (*providerFrame, error) {
 		default:
 			if f.DNSNotFound {
 				return nil, llm.DNSNotFoundTransportError(f.Error)
+			}
+			if f.ConnectionRefused {
+				return nil, llm.ConnectionRefusedTransportError(f.Error)
 			}
 			if f.Retryable {
 				return nil, llm.RetryableTransportError(f.Error)

@@ -32,6 +32,8 @@ func TestRetryDelayUsesMaxAndCaps60s(t *testing.T) {
 		{6, time.Second, 16 * time.Second},
 		{5, 20 * time.Second, 20 * time.Second},
 		{5, 120 * time.Second, 60 * time.Second},
+		{100, 0, 16 * time.Second}, // shift must not overflow for huge programmatic budgets
+		{0, 0, 2 * time.Second},
 	} {
 		if got := retryDelay(tc.attempt, tc.retryAfter); got != tc.want {
 			t.Errorf("retryDelay(%d, %v) = %v, want %v", tc.attempt, tc.retryAfter, got, tc.want)
@@ -39,7 +41,7 @@ func TestRetryDelayUsesMaxAndCaps60s(t *testing.T) {
 	}
 }
 
-func TestStreamStepDoesNotRetryQuotaOrRefusedConnection(t *testing.T) {
+func TestStreamStepDoesNotRetryQuotaAndRetriesRefusedOnce(t *testing.T) {
 	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
@@ -60,12 +62,13 @@ func TestStreamStepDoesNotRetryQuotaOrRefusedConnection(t *testing.T) {
 		t.Fatalf("quota 429 slept %d times, want 0", slept)
 	}
 
-	// Unreachable local port (ECONNREFUSED) also stops after 1 attempt with no sleep.
+	// Unreachable local port (ECONNREFUSED) gets exactly one retry (a
+	// provider restart / proxy auto-start race), then fails.
 	slept = 0
 	cRefused := &Config{Client: &llm.Client{API: "chat", BaseURL: "http://127.0.0.1:1/v1", APIKey: "k", Model: "m", MaxTokens: 64}, MaxLLMAttempts: 4, Sleep: sleep}
 	attempts, _, err = cRefused.streamStep(context.Background(), "LLM call", 4, []llm.Message{{Role: "user", Content: "hi"}}, nil, nil, nil, nil, nil)
-	if err == nil || attempts != 1 || slept != 0 {
-		t.Fatalf("ECONNREFUSED retried: attempts=%d slept=%d err=%v", attempts, slept, err)
+	if err == nil || attempts != connectionRefusedMaxAttempts || slept != 1 {
+		t.Fatalf("ECONNREFUSED: attempts=%d slept=%d err=%v, want %d attempts and 1 sleep", attempts, slept, err, connectionRefusedMaxAttempts)
 	}
 }
 

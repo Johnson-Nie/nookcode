@@ -236,3 +236,13 @@ func TestProviderExchangePreservesDNSNotFoundForWorkerBudget(t *testing.T) {
 		t.Fatalf("relayed DNS not-found = %T %v, want a retryable DNSNotFoundTransportError", err, err)
 	}
 }
+
+func TestProviderExchangePreservesConnectionRefusedForWorkerBudget(t *testing.T) {
+	frames := make(chan *providerFrame, 1)
+	frames <- &providerFrame{Error: "Post \"http://127.0.0.1:1/v1\": dial tcp: connect: connection refused", Retryable: true, ConnectionRefused: true}
+	x := &providerExchange{ctx: context.Background(), frames: frames}
+	_, err := x.next()
+	if !llm.IsConnectionRefused(err) || !llm.IsRetryable(err) {
+		t.Fatalf("relayed connection refused = %T %v, want a retryable ConnectionRefusedTransportError", err, err)
+	}
+}

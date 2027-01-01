@@ -10,15 +10,13 @@ import (
 	"time"
 )
 
-func TestRetryableSkipsQuotaAndConnectionRefused(t *testing.T) {
+func TestRetryableSkipsQuotaButRetriesRefusedOnce(t *testing.T) {
 	notRetryable := []error{
 		&APIError{StatusCode: 429, Status: "429 Too Many Requests", Body: `{"error":{"code":"insufficient_quota","message":"exceeded"}}`},
 		&APIError{StatusCode: 429, Status: "429", Body: "Credit balance is too low"},
-		&APIError{StatusCode: 429, Status: "429", Body: "You have reached your usage limit"},
 		&APIError{StatusCode: 429, Status: "429", Body: "额度已用完"},
 		&APIError{StatusCode: 400, Status: "400", Body: "insufficient_quota"},
-		fmt.Errorf("dial tcp: %w", syscall.ECONNREFUSED),
-		&url.Error{Op: "Post", URL: "http://127.0.0.1:1/v1", Err: syscall.ECONNREFUSED},
+		&StreamError{API: "chat", Code: "insufficient_quota", Message: "exceeded", StatusCode: 429},
 	}
 	for i, err := range notRetryable {
 		if IsRetryable(err) {
@@ -28,6 +26,15 @@ func TestRetryableSkipsQuotaAndConnectionRefused(t *testing.T) {
 
 	retryable := []error{
 		&APIError{StatusCode: 429, Status: "429", Body: "slow down"},
+		// Per-window usage caps are transient and often carry Retry-After;
+		// they must not be mistaken for hard quota exhaustion.
+		&APIError{StatusCode: 429, Status: "429", Body: "You have reached your usage limit", RetryAfter: 30 * time.Second},
+		// Quota wording on a gateway 5xx is not hard quota either.
+		&APIError{StatusCode: 503, Status: "503", Body: "upstream said insufficient_quota"},
+		// Refused dials are retryable; agent.streamStep caps them at one retry.
+		fmt.Errorf("dial tcp: %w", syscall.ECONNREFUSED),
+		&url.Error{Op: "Post", URL: "http://127.0.0.1:1/v1", Err: syscall.ECONNREFUSED},
+		ConnectionRefusedTransportError("dial tcp: connection refused"),
 		&APIError{StatusCode: 429, Status: "429", Body: "quota exceeded"}, // Gemini RESOURCE_EXHAUSTED per-minute quota
 		&APIError{StatusCode: 503, Status: "503", Body: "service unavailable"},
 		// macOS reports a brief offline period as "no such host" with
@@ -79,5 +86,12 @@ func TestRetryAfterHeadersAndMaxBackoff(t *testing.T) {
 	h2.Set("retry-after-ms", "2500")
 	if got := retryAfterHeaders(h2); got != 2500*time.Millisecond {
 		t.Fatalf("retry-after-ms alone = %v, want 2.5s", got)
+	}
+	// Absurd hints clamp instead of overflowing Duration.
+	if got := parseRetryAfterMS("999999999999999999"); got != maxRetryAfterHint {
+		t.Fatalf("parseRetryAfterMS overflow = %v, want clamp %v", got, maxRetryAfterHint)
+	}
+	if got := parseRetryAfter("999999999999999999"); got != maxRetryAfterHint {
+		t.Fatalf("parseRetryAfter overflow = %v, want clamp %v", got, maxRetryAfterHint)
 	}
 }
