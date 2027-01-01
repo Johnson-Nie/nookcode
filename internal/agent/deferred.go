@@ -224,26 +224,49 @@ func (c *Config) searchDeferredTools(argsJSON string) (tools.ToolResult, error) 
 		Description string          `json:"description"`
 		Parameters  json.RawMessage `json:"parameters"`
 	}
+	// Prompt rendering truncates each tool result to toolResultMaxChars,
+	// keeping only the head and tail. A search result larger than that
+	// would hide middle schemas from the model while still marking them
+	// searched, so cap the cumulative result safely under the limit
+	// (reserving room for the omitted-count note) and only record names
+	// whose full schema is included.
+	const omittedNoteReserve = 256
+	budget := toolResultMaxChars - omittedNoteReserve
 	out := make([]schemaEntry, 0, len(matches))
-	for _, m := range matches {
-		out = append(out, schemaEntry{
+	var raw []byte
+	omitted := 0
+	for i, m := range matches {
+		entry := schemaEntry{
 			Name:        m.def.Function.Name,
 			Description: m.def.Function.Description,
 			Parameters:  m.def.Function.Parameters,
-		})
+		}
+		candidate, err := json.MarshalIndent(append(slices.Clone(out), entry), "", "  ")
+		if err != nil {
+			return tools.ToolResult{}, err
+		}
+		if len(candidate) > budget {
+			omitted = len(matches) - i
+			break
+		}
+		out = append(out, entry)
+		raw = candidate
 	}
-	raw, err := json.MarshalIndent(out, "", "  ")
-	if err != nil {
-		return tools.ToolResult{}, err
+	if len(out) == 0 {
+		return tools.ToolResult{Text: fmt.Sprintf("The matching deferred tool schema exceeds the %d-character tool-result limit and was not loaded; it remains gated. Narrow the query or reduce the tool description/schema size.", toolResultMaxChars)}, nil
 	}
 	// Only names whose schemas were actually returned count as searched;
-	// matches cut by limit stay gated.
+	// matches cut by limit or by the size budget stay gated.
 	names := make([]string, len(out))
 	for i, entry := range out {
 		names[i] = entry.Name
 	}
 	c.recordSearchedDeferredLocked(names)
-	return tools.ToolResult{Text: string(raw)}, nil
+	text := string(raw)
+	if omitted > 0 {
+		text += fmt.Sprintf("\n\n... and %d more matching deferred tools omitted to fit the tool-result limit; search a more specific query to load them.", omitted)
+	}
+	return tools.ToolResult{Text: text}, nil
 }
 
 // recordSearchedDeferred marks deferred tools whose schemas tool_search

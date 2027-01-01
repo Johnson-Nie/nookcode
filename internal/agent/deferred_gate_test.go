@@ -216,3 +216,56 @@ func TestToolRegistryReloadConcurrentWithSearchAndGate(t *testing.T) {
 		t.Fatal("searched entry survived final registry replacement")
 	}
 }
+
+// A broad search matching many large schemas must not return a result
+// that prompt rendering truncates in the middle: schemas the model
+// never saw must stay gated until searched specifically.
+func TestToolSearchResultSizeCapOnlyRecordsVisibleSchemas(t *testing.T) {
+	var defs []llm.ToolDef
+	for i := 0; i < 20; i++ {
+		defs = append(defs, llm.Tool(fmt.Sprintf("tool_%02d", i),
+			"demo "+strings.Repeat("x", 4000), `{"type":"object"}`))
+	}
+	c := &Config{DeferredTools: defs}
+	res, err := c.searchDeferredTools(`{"query":"demo","limit":20}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Text) > toolResultMaxChars {
+		t.Fatalf("search result %d chars exceeds tool-result cap %d", len(res.Text), toolResultMaxChars)
+	}
+	if !strings.Contains(res.Text, "more matching deferred tools omitted") {
+		t.Fatalf("search result lacks omitted-count note: %.200s", res.Text)
+	}
+	snap := c.searchedDeferredSnapshot()
+	if len(snap) == 0 || len(snap) >= 20 {
+		t.Fatalf("searched set size = %d, want some but not all 20", len(snap))
+	}
+	omitted := ""
+	for _, d := range defs {
+		name := d.Function.Name
+		if snap[name] {
+			if !strings.Contains(res.Text, `"`+name+`"`) {
+				t.Fatalf("searched tool %s not visible in result", name)
+			}
+		} else if omitted == "" {
+			omitted = name
+		}
+	}
+	if omitted == "" {
+		t.Fatal("no omitted tool found")
+	}
+	// The omitted tool stays gated: neither the request snapshot nor
+	// the live searched set contains it, so denyUnloadedProxyTarget
+	// rejects it (covered end-to-end by the gate tests above).
+	if snap[omitted] || c.isSearchedDeferred(omitted) {
+		t.Fatalf("omitted tool %s was recorded as searched", omitted)
+	}
+	// A specific search loads it.
+	if _, err := c.searchDeferredTools(fmt.Sprintf(`{"query":%q}`, omitted)); err != nil {
+		t.Fatal(err)
+	}
+	if !c.isSearchedDeferred(omitted) {
+		t.Fatalf("specific search did not record %s", omitted)
+	}
+}
