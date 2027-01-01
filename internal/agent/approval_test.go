@@ -542,3 +542,48 @@ func TestApprovalReviewIsolatesPromptCacheAndTrace(t *testing.T) {
 		}
 	})
 }
+
+func TestMemoryApprovalByAction(t *testing.T) {
+	cfg := &Config{Exec: &tools.Executor{Root: t.TempDir()}}
+	cases := []struct {
+		name string
+		args string
+		want bool // approval required in ask-for-approval / suggest
+	}{
+		{"save project", `{"action":"save","scope":"project","key":"k","content":"v"}`, true},
+		{"save global", `{"action":"save","scope":"global","key":"k","content":"v"}`, true},
+		{"save default scope", `{"action":"save","key":"k","content":"v"}`, true},
+		{"delete project", `{"action":"delete","scope":"project","key":"k"}`, true},
+		{"delete global", `{"action":"delete","scope":"global","key":"k"}`, true},
+		{"get", `{"action":"get","key":"k"}`, false},
+		{"list", `{"action":"list"}`, false},
+		{"search", `{"action":"search","query":"k"}`, false},
+		{"missing action", `{}`, true},
+		{"unknown action", `{"action":"wipe"}`, true},
+		{"malformed json", `{"action":`, true},
+		{"action wrong type", `{"action":1}`, true},
+	}
+	for _, tc := range cases {
+		req := ApprovalRequest{ToolName: tools.MemoryTool, Arguments: tc.args}
+		for _, mode := range []string{approvalmode.AskForApproval, approvalmode.Suggest, approvalmode.ApproveForMe} {
+			if got := cfg.ApprovalRequired(mode, req); got != tc.want {
+				t.Errorf("%s: ApprovalRequired(%s) = %v, want %v", tc.name, mode, got, tc.want)
+			}
+		}
+		// Auto and full-access semantics are unchanged.
+		if cfg.ApprovalRequired(approvalmode.Auto, req) {
+			t.Errorf("%s: ApprovalRequired(auto) = true, want false", tc.name)
+		}
+		if cfg.ApprovalRequired(approvalmode.FullAccess, req) {
+			t.Errorf("%s: ApprovalRequired(full-access) = true, want false", tc.name)
+		}
+	}
+	// Protected still forces approval even for a read action (except full-access).
+	req := ApprovalRequest{ToolName: tools.MemoryTool, Arguments: `{"action":"get","key":"k"}`, Protected: true}
+	if !cfg.ApprovalRequired(approvalmode.AskForApproval, req) {
+		t.Error("protected memory get: ApprovalRequired(ask-for-approval) = false, want true")
+	}
+	if cfg.ApprovalRequired(approvalmode.FullAccess, req) {
+		t.Error("protected memory get: ApprovalRequired(full-access) = true, want false")
+	}
+}

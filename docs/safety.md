@@ -1,9 +1,11 @@
 # Approval and tool safety
 
 In `ask-for-approval` mode, write, edit, Bash, webfetch and plugin calls
-ask first. Plain mode reads the answer from stdin, the TUI shows a dialog,
-and RPC waits for its client. Read, grep, glob and `load_skill` are
-exempt. Print mode (`-p`) refuses any call that would ask the user.
+ask first, as do memory `save`/`delete` calls (project and global scope
+alike, since they persist across sessions). Plain mode reads the answer
+from stdin, the TUI shows a dialog, and RPC waits for its client. Read,
+grep, glob, `load_skill` and memory `get`/`list`/`search` are exempt.
+Print mode (`-p`) refuses any call that would ask the user.
 
 In `approve-for-me` mode, the configured model receives the original task,
 the user's answers to questions in the same turn, and the effective tool
