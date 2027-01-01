@@ -49,12 +49,23 @@ func (s *Store) promptIndex(maxBytes int, includeProject bool) string {
 	if s == nil || maxBytes <= 0 {
 		return ""
 	}
-	scope := ScopeAll
-	if !includeProject {
-		scope = ScopeGlobal
+	scopes := []string{ScopeGlobal}
+	if includeProject {
+		scopes = []string{ScopeProject, ScopeGlobal}
 	}
-	entries, err := s.List(scope)
-	if err != nil || len(entries) == 0 {
+	// Load scopes independently: one corrupt or oversized scope file
+	// must not suppress the healthy scope's memories.
+	var entries []Entry
+	loaded := false
+	for _, scope := range scopes {
+		scoped, err := s.List(scope)
+		if err != nil {
+			continue
+		}
+		loaded = true
+		entries = append(entries, scoped...)
+	}
+	if !loaded || len(entries) == 0 {
 		return ""
 	}
 	sort.Slice(entries, func(i, j int) bool {
@@ -121,32 +132,68 @@ func scopeSectionHeader(scope string) string {
 	}
 }
 
-// Rendered-tag bounds: stored tags have no length or count cap, so without
-// these one entry could exceed the whole index budget and crowd out every
-// other memory. Rendering only; stored tags are untouched.
+// Rendered-field bounds: Save caps tags and keys, but a crafted store
+// file can contain far more, so rendering must bound its own work
+// without sorting or escaping unbounded stored fields. The processed-tag
+// and input-prefix bounds sit above the Save caps, so legitimate entries
+// render byte-identically; only crafted oversized fields are cut.
+// Rendering only; stored fields are untouched.
 const (
-	maxPromptTags     = 8
-	maxPromptTagBytes = 48
+	maxPromptTags          = 8
+	maxPromptTagBytes      = 48
+	maxPromptProcessedTags = 64
+	maxPromptTagInputBytes = 256
+	maxPromptKeyInputBytes = maxKeyBytes
 )
 
 func promptIndexLine(e Entry) string {
 	tagStr := ""
 	if len(e.Tags) > 0 {
-		tags := append([]string(nil), e.Tags...)
-		sort.Strings(tags)
+		// Only the first maxPromptProcessedTags stored tags are sorted
+		// and escaped; the rest are counted in the +N marker without
+		// being inspected. Each processed tag is cut to a bounded
+		// prefix before escaping so one huge tag cannot dominate the
+		// render. Stored order is deterministic (Save sorts tags), so
+		// the processed prefix is too.
+		processed := min(len(e.Tags), maxPromptProcessedTags)
+		type boundedTag struct {
+			text    string
+			origLen int
+		}
+		tags := make([]boundedTag, 0, processed)
+		for _, tag := range e.Tags[:processed] {
+			tags = append(tags, boundedTag{textutil.Prefix(tag, maxPromptTagInputBytes), len(tag)})
+		}
+		sort.Slice(tags, func(i, j int) bool {
+			if tags[i].text != tags[j].text {
+				return tags[i].text < tags[j].text
+			}
+			return tags[i].origLen < tags[j].origLen
+		})
 		// Dedupe on the escaped full form first: two distinct tags that
 		// truncate to the same shown form are still two tags, and the
 		// second is not represented by the first one's rendering.
+		// For tags cut to the bounded prefix, the original length is
+		// part of the identity so distinct crafted tags sharing that
+		// prefix but differing in length still count separately;
+		// uncut tags dedupe on the escaped form alone, as before.
 		seenFull := make(map[string]bool, len(tags))
 		seenShown := make(map[string]bool, len(tags))
 		shown := make([]string, 0, maxPromptTags)
 		distinct, represented := 0, 0
 		for _, tag := range tags {
-			full := escapePromptField(tag)
-			if full == "" || seenFull[full] {
+			full := escapePromptField(tag.text)
+			if full == "" {
 				continue
 			}
-			seenFull[full] = true
+			identity := full
+			if tag.origLen > maxPromptTagInputBytes {
+				identity = fmt.Sprintf("%s\x00%d", full, tag.origLen)
+			}
+			if seenFull[identity] {
+				continue
+			}
+			seenFull[identity] = true
 			distinct++
 			t := truncatePromptTag(full)
 			if seenShown[t] || len(shown) >= maxPromptTags {
@@ -156,16 +203,19 @@ func promptIndexLine(e Entry) string {
 			shown = append(shown, t)
 			represented++
 		}
+		hidden := len(e.Tags) - processed + distinct - represented
+		if hidden > 0 {
+			shown = append(shown, fmt.Sprintf("+%d", hidden))
+		}
 		if len(shown) > 0 {
-			if hidden := distinct - represented; hidden > 0 {
-				shown = append(shown, fmt.Sprintf("+%d", hidden))
-			}
 			tagStr = " [" + strings.Join(shown, ", ") + "]"
 		}
 	}
-	key := escapePromptField(e.Key)
+	key := escapePromptField(textutil.Prefix(e.Key, maxPromptKeyInputBytes))
 	if key == "" {
 		key = "(unnamed)"
+	} else if len(e.Key) > maxPromptKeyInputBytes {
+		key += "..."
 	}
 	snippet := escapePromptField(oneLineSnippet(e.Content, 120))
 	return fmt.Sprintf("- (%s) %s%s: %s\n", e.Scope, key, tagStr, snippet)
@@ -182,11 +232,18 @@ var promptFieldEscaper = strings.NewReplacer(
 // zero-width and bidi controls) collapse to single spaces so a field
 // cannot forge extra lines, and &, <, > are entity-escaped so it cannot
 // close or open prompt structure such as </persistent_memory>.
+// Variation selectors collapse too: they are invisible and would
+// otherwise form a covert channel, while ordinary combining marks
+// (accents etc.) are preserved.
 func escapePromptField(s string) string {
 	s = strings.Join(strings.FieldsFunc(s, func(r rune) bool {
-		return unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r)
+		return unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || isVariationSelector(r)
 	}), " ")
 	return promptFieldEscaper.Replace(s)
+}
+
+func isVariationSelector(r rune) bool {
+	return (r >= 0xFE00 && r <= 0xFE0F) || (r >= 0xE0100 && r <= 0xE01EF)
 }
 
 // truncatePromptTag bounds one escaped tag to at most

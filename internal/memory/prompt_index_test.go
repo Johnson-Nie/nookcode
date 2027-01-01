@@ -1,12 +1,64 @@
 package memory_test
 
 import (
+	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"nook/internal/memory"
 )
+
+// memoryFilePath locates a scope's memories.json under an OpenAt base dir.
+func memoryFilePath(t *testing.T, base, scope string) string {
+	t.Helper()
+	if scope == memory.ScopeGlobal {
+		return filepath.Join(base, "global", "memories.json")
+	}
+	var found string
+	err := filepath.Walk(base, func(path string, info os.FileInfo, err error) error {
+		if err == nil && !info.IsDir() && filepath.Base(path) == "memories.json" &&
+			strings.Contains(path, string(filepath.Separator)+"projects"+string(filepath.Separator)) {
+			found = path
+		}
+		return err
+	})
+	if err != nil || found == "" {
+		t.Fatalf("project memory file not found under %s (err=%v)", base, err)
+	}
+	return found
+}
+
+// addCraftedEntries merges raw entries into a scope file, bypassing Save
+// caps the way a crafted or legacy store file would.
+func addCraftedEntries(t *testing.T, path string, crafted map[string]any) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var df map[string]any
+	if err := json.Unmarshal(data, &df); err != nil {
+		t.Fatal(err)
+	}
+	entries, _ := df["entries"].(map[string]any)
+	if entries == nil {
+		entries = map[string]any{}
+	}
+	for k, v := range crafted {
+		entries[k] = v
+	}
+	df["entries"] = entries
+	out, err := json.Marshal(df)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, out, 0600); err != nil {
+		t.Fatal(err)
+	}
+}
 
 // Stored memory fields must not be able to forge system-prompt structure:
 // closing tags, fake instruction lines and newlines in key, tags or content
@@ -148,11 +200,19 @@ func TestPromptIndexBudgetStrictWithEscapableContent(t *testing.T) {
 // not suppress later entries; excess tags collapse to a +N marker and tags
 // that escape to the same text render once.
 func TestPromptIndexHugeTagDoesNotSuppressLaterEntries(t *testing.T) {
-	store := memory.OpenAt(t.TempDir(), t.TempDir())
-	if _, err := store.Save(memory.ScopeProject, "a-huge", "huge tag entry",
-		[]string{strings.Repeat("x", 10000)}); err != nil {
+	base := t.TempDir()
+	store := memory.OpenAt(base, t.TempDir())
+	if _, err := store.Save(memory.ScopeProject, "seed", "seed entry", nil); err != nil {
 		t.Fatal(err)
 	}
+	// Save now caps tag length; a huge tag can only arrive via a crafted
+	// or legacy store file, which rendering must still bound.
+	addCraftedEntries(t, memoryFilePath(t, base, memory.ScopeProject), map[string]any{
+		"a-huge": map[string]any{
+			"key": "a-huge", "content": "huge tag entry", "scope": "project",
+			"tags": []string{strings.Repeat("x", 10000)},
+		},
+	})
 	if _, err := store.Save(memory.ScopeProject, "b-small", "small entry", nil); err != nil {
 		t.Fatal(err)
 	}
@@ -330,5 +390,139 @@ func TestPromptIndexTagTruncationBoundaries(t *testing.T) {
 	}
 	if strings.Contains(idx, "&l...") || strings.Contains(idx, "é") {
 		t.Fatalf("truncation split an entity or rune:\n%s", idx)
+	}
+}
+
+// Crafted entries with unbounded tag counts, keys and content render in
+// bounded form: only a bounded tag prefix is processed, the rest count
+// into the +N marker, and the key is cut before escaping.
+func TestPromptIndexCraftedOversizedFieldsBounded(t *testing.T) {
+	base := t.TempDir()
+	store := memory.OpenAt(base, t.TempDir())
+	if _, err := store.Save(memory.ScopeProject, "seed", "seed entry", nil); err != nil {
+		t.Fatal(err)
+	}
+	manyTags := make([]string, 5000)
+	for i := range manyTags {
+		manyTags[i] = fmt.Sprintf("t%05d", i)
+	}
+	hugeKey := strings.Repeat("k", 100000)
+	addCraftedEntries(t, memoryFilePath(t, base, memory.ScopeProject), map[string]any{
+		"a-many": map[string]any{
+			"key": "a-many", "content": "many crafted tags", "scope": "project",
+			"tags": manyTags,
+		},
+		hugeKey: map[string]any{
+			"key": hugeKey, "content": strings.Repeat("word ", 50000), "scope": "project",
+		},
+	})
+
+	idx := store.PromptIndex(4096)
+	if len(idx) > 4096 {
+		t.Fatalf("PromptIndex len = %d > 4096:\n%s", len(idx), idx)
+	}
+	// 64 tags processed, 8 shown: hidden = 5000-64 processed-out + 56
+	// processed-but-unshown = 4992.
+	if !strings.Contains(idx, "[t00000, t00001, t00002, t00003, t00004, t00005, t00006, t00007, +4992]") {
+		t.Fatalf("crafted tag count not bounded/counted as expected:\n%s", idx)
+	}
+	if !strings.Contains(idx, strings.Repeat("k", 128)+"...") || strings.Contains(idx, strings.Repeat("k", 129)) {
+		t.Fatalf("crafted huge key not cut to 128 bytes:\n%s", idx)
+	}
+	if !strings.Contains(idx, "seed entry") {
+		t.Fatalf("later entry suppressed by crafted entries:\n%s", idx)
+	}
+}
+
+// One corrupt or oversized scope file must not suppress the healthy
+// scope; only when both scopes fail does the index render empty.
+func TestPromptIndexHealthyScopeSurvivesCorruptOther(t *testing.T) {
+	base := t.TempDir()
+	store := memory.OpenAt(base, t.TempDir())
+	if _, err := store.Save(memory.ScopeProject, "p-key", "project detail", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Save(memory.ScopeGlobal, "g-key", "global detail", nil); err != nil {
+		t.Fatal(err)
+	}
+	projPath := memoryFilePath(t, base, memory.ScopeProject)
+	globPath := memoryFilePath(t, base, memory.ScopeGlobal)
+	projData, err := os.ReadFile(projPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	globData, err := os.ReadFile(globPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Corrupt project, healthy global: trusted and untrusted both show
+	// the global entry and no project entry.
+	if err := os.WriteFile(projPath, []byte("{corrupt"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, trusted := range []bool{true, false} {
+		idx := store.PromptIndexForTrust(4096, trusted)
+		if !strings.Contains(idx, "- (global) g-key: global detail") || strings.Contains(idx, "p-key") {
+			t.Fatalf("trusted=%v index wrong with corrupt project:\n%s", trusted, idx)
+		}
+	}
+
+	// Corrupt global, healthy project: trusted shows project; untrusted
+	// injects nothing (project withheld, global unreadable).
+	if err := os.WriteFile(projPath, projData, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(globPath, []byte("{corrupt"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if idx := store.PromptIndexForTrust(4096, true); !strings.Contains(idx, "- (project) p-key: project detail") || strings.Contains(idx, "g-key") {
+		t.Fatalf("trusted index wrong with corrupt global:\n%s", idx)
+	}
+	if idx := store.PromptIndexForTrust(4096, false); idx != "" {
+		t.Fatalf("untrusted index with corrupt global = %q, want empty", idx)
+	}
+
+	// Oversized global file is skipped the same way, and List reports
+	// the size cap rather than reading it whole.
+	if err := os.WriteFile(globPath, globData, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(globPath, 16*1024*1024+1); err != nil {
+		t.Fatal(err)
+	}
+	if idx := store.PromptIndexForTrust(4096, true); !strings.Contains(idx, "p-key") || strings.Contains(idx, "g-key") {
+		t.Fatalf("trusted index wrong with oversized global:\n%s", idx)
+	}
+	if _, err := store.List(memory.ScopeGlobal); err == nil || !strings.Contains(err.Error(), "exceeds") {
+		t.Fatalf("List oversized global err = %v, want size-cap error", err)
+	}
+
+	// Both scopes unreadable: no injection at all.
+	if err := os.WriteFile(projPath, []byte("{corrupt"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if idx := store.PromptIndex(4096); idx != "" {
+		t.Fatalf("index with both scopes corrupt = %q, want empty", idx)
+	}
+}
+
+// Variation selectors (VS15/VS16 and the supplement range) collapse like
+// format characters so they cannot form an invisible channel, while
+// ordinary combining marks survive.
+func TestPromptIndexCollapsesVariationSelectors(t *testing.T) {
+	store := memory.OpenAt(t.TempDir(), t.TempDir())
+	if _, err := store.Save(memory.ScopeProject,
+		"a\ufe0eb\ufe0fc\U000e0100d", "cafe\u0301 x\ufe0fy", []string{"p\U000e01efq"}); err != nil {
+		t.Fatal(err)
+	}
+	idx := store.PromptIndex(4096)
+	for _, r := range []rune{'\ufe0e', '\ufe0f', '\U000e0100', '\U000e01ef'} {
+		if strings.ContainsRune(idx, r) {
+			t.Fatalf("variation selector U+%04X survived rendering:\n%q", r, idx)
+		}
+	}
+	if !strings.Contains(idx, "- (project) a b c d [p q]: cafe\u0301 x y") {
+		t.Fatalf("variation selectors not collapsed or combining mark lost:\n%q", idx)
 	}
 }

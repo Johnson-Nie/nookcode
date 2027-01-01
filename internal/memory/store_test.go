@@ -537,3 +537,30 @@ func TestReadAndDeleteDoNotCreateLockFiles(t *testing.T) {
 		t.Fatalf("expected lock file after legacy delete: %v", err)
 	}
 }
+
+// Save caps tag count and per-tag length, like key and content, so one
+// save cannot bloat the store file or every later prompt render.
+func TestMemorySaveTagCaps(t *testing.T) {
+	store := memory.OpenAt(t.TempDir(), t.TempDir())
+
+	atCap := make([]string, 32)
+	for i := range atCap {
+		atCap[i] = fmt.Sprintf("tag-%02d", i)
+	}
+	atCap[0] = strings.Repeat("x", 64)
+	if _, err := store.Save(memory.ScopeProject, "at-cap", "v", atCap); err != nil {
+		t.Fatalf("32 tags with a 64-byte tag should save: %v", err)
+	}
+	if _, err := store.Save(memory.ScopeProject, "too-many", "v", append(atCap, "one-more")); err == nil ||
+		!strings.Contains(err.Error(), "exceed 32 tags") {
+		t.Fatalf("33 tags err = %v, want tag-count cap error", err)
+	}
+	if _, err := store.Save(memory.ScopeGlobal, "too-long", "v", []string{strings.Repeat("x", 65)}); err == nil ||
+		!strings.Contains(err.Error(), "tag exceeds 64 bytes") {
+		t.Fatalf("65-byte tag err = %v, want tag-length cap error", err)
+	}
+	// Rejected saves persist nothing.
+	if _, ok, err := store.Get(memory.ScopeProject, "too-many"); err != nil || ok {
+		t.Fatalf("rejected save persisted: ok=%v err=%v", ok, err)
+	}
+}

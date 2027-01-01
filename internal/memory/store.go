@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -26,6 +27,13 @@ const (
 
 	maxKeyBytes     = 128
 	maxContentBytes = 16 * 1024
+	maxTags         = 32
+	maxTagBytes     = 64
+	// Generous relative to the per-entry caps above (a maxed entry is
+	// ~18 KiB before JSON escaping), so legitimate stores with hundreds
+	// of full-size entries still load, while a crafted or runaway file
+	// cannot force unbounded reads on every prompt render.
+	maxStoreFileBytes = 16 * 1024 * 1024
 )
 
 // Entry is one persisted memory record.
@@ -143,12 +151,23 @@ func readDiskLocked(path string) (diskFile, error) {
 }
 
 func readDisk(path string) (diskFile, error) {
-	data, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return diskFile{Entries: map[string]Entry{}}, nil
 	}
 	if err != nil {
 		return diskFile{}, err
+	}
+	defer f.Close()
+	// Bound the read itself, not just a prior Stat, so a file growing
+	// (or a special file reporting a small size) cannot force an
+	// unbounded allocation.
+	data, err := io.ReadAll(io.LimitReader(f, maxStoreFileBytes+1))
+	if err != nil {
+		return diskFile{}, err
+	}
+	if len(data) > maxStoreFileBytes {
+		return diskFile{}, fmt.Errorf("memory store %s exceeds %d bytes", path, maxStoreFileBytes)
 	}
 	var df diskFile
 	if err := json.Unmarshal(data, &df); err != nil {
@@ -170,6 +189,9 @@ func writeDisk(path string, df diskFile) error {
 		return err
 	}
 	data = append(data, '\n')
+	if len(data) > maxStoreFileBytes {
+		return fmt.Errorf("memory store %s would exceed %d bytes", path, maxStoreFileBytes)
+	}
 	tmp, err := os.CreateTemp(dir, "memories-*.tmp")
 	if err != nil {
 		return err
@@ -211,14 +233,20 @@ func normalizeKey(key string) (string, error) {
 	return k, nil
 }
 
-func normalizeTags(tags []string) []string {
+func normalizeTags(tags []string) ([]string, error) {
+	if len(tags) > maxTags {
+		return nil, fmt.Errorf("memory tags exceed %d tags", maxTags)
+	}
 	if len(tags) == 0 {
-		return nil
+		return nil, nil
 	}
 	seen := make(map[string]bool, len(tags))
 	out := make([]string, 0, len(tags))
 	for _, t := range tags {
 		t = strings.TrimSpace(strings.ToLower(t))
+		if len(t) > maxTagBytes {
+			return nil, fmt.Errorf("memory tag exceeds %d bytes", maxTagBytes)
+		}
 		if t == "" || seen[t] {
 			continue
 		}
@@ -226,7 +254,7 @@ func normalizeTags(tags []string) []string {
 		out = append(out, t)
 	}
 	sort.Strings(out)
-	return out
+	return out, nil
 }
 
 // Save creates or updates a memory entry in the given scope (default "project").
@@ -241,6 +269,10 @@ func (s *Store) Save(scope, key, content string, tags []string) (Entry, error) {
 	}
 	if len(content) > maxContentBytes {
 		return Entry{}, fmt.Errorf("memory content exceeds %d bytes", maxContentBytes)
+	}
+	normalizedTags, err := normalizeTags(tags)
+	if err != nil {
+		return Entry{}, err
 	}
 	path, normScope, err := s.pathFor(scope)
 	if err != nil {
@@ -264,7 +296,7 @@ func (s *Store) Save(scope, key, content string, tags []string) (Entry, error) {
 		entry = Entry{
 			Key:       k,
 			Content:   content,
-			Tags:      normalizeTags(tags),
+			Tags:      normalizedTags,
 			Scope:     normScope,
 			CreatedAt: created,
 			UpdatedAt: now,
@@ -433,6 +465,9 @@ func (s *Store) Search(scope, query string) ([]Entry, error) {
 }
 
 func oneLineSnippet(s string, maxChars int) string {
+	// Bound the scan for crafted on-disk content. Legitimate content is
+	// capped at maxContentBytes on Save, so in-cap snippets are unchanged.
+	s = textutil.Prefix(s, maxContentBytes)
 	s = strings.Join(strings.Fields(s), " ")
 	if len(s) <= maxChars {
 		return s
