@@ -13,28 +13,27 @@ import (
 	"nook/internal/failureguard"
 	"nook/internal/hooks"
 	"nook/internal/llm"
-	"nook/internal/toolargs"
 	"nook/internal/tools"
 )
 
 // taskRun holds the mutable per-turn state for one (*Config).runTask execution.
 type taskRun struct {
-	c               *Config
-	ctx             context.Context
-	reviewIntent    approvalIntent
-	guidance        *guidanceTurn
-	msgs            []llm.Message
-	viewCache       promptViewCache
-	eagerSchemas    map[string]json.RawMessage
-	deferredSchemas map[string]json.RawMessage
-	eagerCount      int
-	deferredCount   int
-	pending         []pendingJob
-	total           llm.Usage
-	lastText        string
-	stopBlocks      int
-	warnOnDoomLoop  bool
-	prefetch        *readOnlyPrefetch
+	c                 *Config
+	ctx               context.Context
+	reviewIntent      approvalIntent
+	guidance          *guidanceTurn
+	msgs              []llm.Message
+	viewCache         promptViewCache
+	eagerSchemas      map[string]json.RawMessage
+	deferredSchemas   map[string]json.RawMessage
+	toolIndexSig      uint64          // signature of the indexed tool partition; see deferred_gate.go
+	searchedAtRequest map[string]bool // see deferred_gate.go
+	pending           []pendingJob
+	total             llm.Usage
+	lastText          string
+	stopBlocks        int
+	warnOnDoomLoop    bool
+	prefetch          *readOnlyPrefetch
 }
 
 type toolCallAction int
@@ -48,6 +47,7 @@ const (
 
 type toolExecOutcome struct {
 	res               tools.ToolResult
+	pendingSearched   *pendingSearched
 	job               *tools.Job
 	humanAnswer       *string
 	subtaskPersistErr error
@@ -164,48 +164,6 @@ func (t *taskRun) drainIfBlocked(recollect bool) (bool, error) {
 	return false, nil
 }
 
-func (t *taskRun) ensureToolIndex() {
-	if t.eagerSchemas != nil && t.eagerCount == len(t.c.Tools) && t.deferredCount == len(t.c.DeferredTools) {
-		return
-	}
-	t.eagerSchemas = make(map[string]json.RawMessage, len(t.c.Tools))
-	for _, d := range t.c.Tools {
-		t.eagerSchemas[d.Function.Name] = d.Function.Parameters
-	}
-	t.deferredSchemas = make(map[string]json.RawMessage, len(t.c.DeferredTools))
-	for _, d := range t.c.DeferredTools {
-		t.deferredSchemas[d.Function.Name] = d.Function.Parameters
-	}
-	t.eagerCount = len(t.c.Tools)
-	t.deferredCount = len(t.c.DeferredTools)
-}
-
-func (t *taskRun) isEagerTool(name string) bool {
-	t.ensureToolIndex()
-	_, ok := t.eagerSchemas[name]
-	return ok
-}
-
-func (t *taskRun) isDeferredOrEagerTool(name string) bool {
-	t.ensureToolIndex()
-	if _, ok := t.deferredSchemas[name]; ok {
-		return true
-	}
-	_, ok := t.eagerSchemas[name]
-	return ok
-}
-
-func (t *taskRun) validateToolArgs(name, args string) error {
-	t.ensureToolIndex()
-	if schema, ok := t.eagerSchemas[name]; ok {
-		return toolargs.Validate(schema, args)
-	}
-	if schema, ok := t.deferredSchemas[name]; ok {
-		return toolargs.Validate(schema, args)
-	}
-	return fmt.Errorf("tool %s not offered in this turn", name)
-}
-
 func (t *taskRun) promptView() []llm.Message {
 	return t.viewCache.render(t.c, t.msgs)
 }
@@ -214,7 +172,7 @@ func (t *taskRun) maybeCompact() error {
 	if t.c.ContextLimit <= 0 {
 		return nil
 	}
-	est := t.c.contextTokens(t.promptView(), t.c.Tools)
+	est := t.c.contextTokens(t.promptView(), t.c.eagerTools())
 	budget := t.c.contextBudget()
 	if !t.c.compactThrash.allow(est, budget, t.c.ContextLimit) {
 		return nil
@@ -241,7 +199,7 @@ func (t *taskRun) maybeCompact() error {
 	}
 	t.msgs = compacted
 	t.viewCache.invalidate()
-	if t.c.contextTokens(t.promptView(), t.c.Tools) >= t.c.contextBudget() {
+	if t.c.contextTokens(t.promptView(), t.c.eagerTools()) >= t.c.contextBudget() {
 		err := fmt.Errorf("context still exceeds the budget after compaction; reduce the task, system prompt or tool definitions, or select a larger context window")
 		_, _, _ = t.fail(TerminalError, err)
 		return err
@@ -338,7 +296,7 @@ func (t *taskRun) settleNoToolCalls(assistant llm.Message, canContinue, collecte
 }
 
 func (t *taskRun) checkStopHooks() (bool, error) {
-	if t.ctx.Err() != nil || t.c.Exec == nil || (t.c.Exec.Plugins == nil && t.c.Exec.Hooks == nil) {
+	if t.ctx.Err() != nil || t.c.Exec == nil || (t.c.Exec.PluginsSnapshot() == nil && t.c.Exec.Hooks == nil) {
 		return false, nil
 	}
 	t.c.verificationTouch(t.ctx)
@@ -347,8 +305,8 @@ func (t *taskRun) checkStopHooks() (bool, error) {
 		sessionID = t.c.Session.ID
 	}
 	reason := ""
-	if t.c.Exec.Plugins != nil {
-		reason = t.c.Exec.Plugins.RunStopHooks(t.ctx, sessionID, t.lastText)
+	if plugins := t.c.Exec.PluginsSnapshot(); plugins != nil {
+		reason = plugins.RunStopHooks(t.ctx, sessionID, t.lastText)
 	}
 	if reason == "" && t.c.Exec.Hooks != nil {
 		if _, err := t.c.Exec.Hooks.Run(t.ctx, hooks.Payload{
@@ -474,6 +432,9 @@ func (t *taskRun) executeToolCall(assistant *llm.Message, assistantIdx, i int, o
 
 	argsJSON := tc.Function.Arguments
 	if !t.isEagerTool(tc.Function.Name) {
+		if t.denyDirectDeferredTool(*tc, argsJSON) {
+			return toolSkipNext, nil
+		}
 		t.denyPolicyTool(*tc, tc.Function.Name, argsJSON, tools.AuditSourcePolicy,
 			"tool not offered in this turn",
 			"tool not offered: "+tc.Function.Name,
@@ -497,6 +458,9 @@ func (t *taskRun) executeToolCall(assistant *llm.Message, assistantIdx, i int, o
 				"tool not offered: "+targetName,
 				fmt.Sprintf("Deferred tool %s is not available in this turn. Use tool_search to find available tools.", targetName),
 				fmt.Errorf("deferred tool %s not offered in this turn", targetName))
+			return toolSkipNext, nil
+		}
+		if t.denyUnloadedProxyTarget(*tc, targetName, targetArgs) {
 			return toolSkipNext, nil
 		}
 		unwrapped := *tc
@@ -533,8 +497,8 @@ func (t *taskRun) executeToolCall(assistant *llm.Message, assistantIdx, i int, o
 
 	t.c.verificationTouch(t.ctx)
 	pluginRewrote := false
-	if t.c.Exec != nil && t.c.Exec.Plugins != nil {
-		newArgs, deny := t.c.Exec.Plugins.RunToolCallHooks(t.ctx, tc.Function.Name, argsJSON)
+	if plugins := t.c.Exec.PluginsSnapshot(); plugins != nil {
+		newArgs, deny := plugins.RunToolCallHooks(t.ctx, tc.Function.Name, argsJSON)
 		if deny != "" {
 			t.denyPolicyTool(*tc, tc.Function.Name, argsJSON, tools.AuditSourcePlugin,
 				deny, "plugin denied tool call",
