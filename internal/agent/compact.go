@@ -583,7 +583,10 @@ func (c *Config) commitCheckpointWithStats(msgs []llm.Message, usage llm.Usage, 
 	if !c.checkpointContextFits(msgs, defs) {
 		return nil, usage, fmt.Errorf("preserved checkpoint exceeds context input budget; reduce the task or select a larger context window")
 	}
-	if c.Session != nil && !session.CheckpointFits(replacement) {
+	// The durable marker never carries the transient empty-reply re-prompt;
+	// the in-memory replacement below keeps it for the retry request.
+	persisted := withoutEmptyReplyRetries(replacement)
+	if c.Session != nil && !session.CheckpointFits(persisted) {
 		return nil, usage, fmt.Errorf("preserved checkpoint exceeds session record limit")
 	}
 	archive := ""
@@ -593,9 +596,10 @@ func (c *Config) commitCheckpointWithStats(msgs []llm.Message, usage llm.Usage, 
 			archiveName = fmt.Sprintf("%s-pre-compact-%d", c.Session.ID, time.Now().UnixNano())
 		}
 		stampCompactArchive(replacement, strings.TrimPrefix(archiveName, c.Session.ID+"-"))
+		persisted = withoutEmptyReplyRetries(replacement)
 		archive, err = c.Session.ArchiveCopy(archiveName)
 		if err == nil {
-			err = c.Session.MarkCompactMessages(replacement)
+			err = c.Session.MarkCompactMessages(persisted)
 		}
 		if err != nil {
 			return nil, usage, err
@@ -607,17 +611,20 @@ func (c *Config) commitCheckpointWithStats(msgs []llm.Message, usage llm.Usage, 
 		c.compactThrash.noteCompacted()
 	}
 	out := append(system, replacement...)
-	afterView := c.promptView(c.requestMessagesForEstimate(out))
-	stats.AfterMessages = len(replacement)
+	// Stats describe the durable checkpoint, consistently excluding the
+	// transient empty-reply re-prompt that only the in-memory copy keeps.
+	statsMsgs := append(append([]llm.Message{}, system...), persisted...)
+	afterView := c.promptView(c.requestMessagesForEstimate(statsMsgs))
+	stats.AfterMessages = len(persisted)
 	stats.AfterTokens = estimatePromptTokens(afterView, defs)
 	stats.AfterParts = estimateCompactBreakdown(afterView, defs)
-	stats.SummaryText, stats.SummaryTrunc, stats.RetainedCount = extractCompactSummaryPreview(replacement)
+	stats.SummaryText, stats.SummaryTrunc, stats.RetainedCount = extractCompactSummaryPreview(persisted)
 	stats.Archive = archive
 	stats.SummaryTokens = usage.CompletionTokens
 	stats.DurationMS = time.Since(started).Milliseconds()
 	c.LastCompactStats = &stats
 	if c.OnCompact != nil {
-		c.OnCompact(replacement, usage, archive)
+		c.OnCompact(persisted, usage, archive)
 	}
 	return out, usage, nil
 }
