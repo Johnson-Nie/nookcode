@@ -18,12 +18,14 @@ type streamedStep struct {
 	attempts  int
 }
 
-// maxLLMAttempts returns the per-step LLM attempt budget.
+// maxLLMAttempts returns the per-step LLM attempt budget. The config file
+// validates 0-20; clamp here too so a programmatic Config cannot retry
+// without bound.
 func (c *Config) maxLLMAttempts() int {
 	if c.MaxLLMAttempts <= 0 {
 		return 4
 	}
-	return c.MaxLLMAttempts
+	return min(c.MaxLLMAttempts, 20)
 }
 
 // dnsNotFoundMaxAttempts bounds retries of a DNS "no such host" failure. A
@@ -39,6 +41,14 @@ const dnsNotFoundMaxAttempts = 4
 // while a stopped local proxy still fails after one short backoff instead of
 // consuming the full maxLLMAttempts budget.
 const connectionRefusedMaxAttempts = 2
+
+// maxRetryWaitPerStep bounds the cumulative retry sleep within one step.
+// Each delay is already capped at 60s, but a provider answering every
+// attempt with a long Retry-After could otherwise keep a step asleep for
+// ~19 minutes at maxLLMAttempts=20, which reads as a hang. Three minutes
+// leaves room for several long hints (or the full default backoff many
+// times over) while failing with a clear error instead of sleeping on.
+const maxRetryWaitPerStep = 3 * time.Minute
 
 // maxFailedFixAttempts returns the consecutive-failure budget.
 func (c *Config) maxFailedFixAttempts() int {
@@ -100,6 +110,11 @@ func (c *Config) streamStepWithClient(ctx context.Context, client *llm.Client, o
 	}
 	var err error
 	var spent llm.Usage
+	// budget only ever shrinks: a failure class with a small cap (refused,
+	// DNS) bounds the whole step, so a flapping gateway alternating error
+	// classes cannot resurrect the full attempt budget.
+	budget := attempts
+	var waited time.Duration
 	for attempt := 1; attempt <= attempts; attempt++ {
 		requestCtx := c.requestContext(ctx, operation, attempt, &spent)
 		outputSeen := false
@@ -131,12 +146,11 @@ func (c *Config) streamStepWithClient(ctx context.Context, client *llm.Client, o
 			return attempt, spent, nil
 		}
 		contextOverflow := llm.IsContextLengthExceeded(err)
-		budget := attempts
-		if llm.IsDNSNotFound(err) && budget > dnsNotFoundMaxAttempts {
-			budget = dnsNotFoundMaxAttempts
+		if llm.IsDNSNotFound(err) {
+			budget = min(budget, dnsNotFoundMaxAttempts)
 		}
-		if llm.IsConnectionRefused(err) && budget > connectionRefusedMaxAttempts {
-			budget = connectionRefusedMaxAttempts
+		if llm.IsConnectionRefused(err) {
+			budget = min(budget, connectionRefusedMaxAttempts)
 		}
 		retry := !doneSeen && !contextOverflow && ctx.Err() == nil && llm.IsRetryable(err) && attempt < budget
 		var protocolErr *llm.ProtocolError
@@ -156,10 +170,17 @@ func (c *Config) streamStepWithClient(ctx context.Context, client *llm.Client, o
 			return attempt, spent, err
 		}
 		delay := retryDelay(attempt, llm.RetryAfter(err))
+		if waited+delay > maxRetryWaitPerStep {
+			return attempt, spent, fmt.Errorf("retry wait budget exceeded (%s of %s already waited this step, next retry in %s): %w", waited, maxRetryWaitPerStep, delay, err)
+		}
 		c.emit(Event{Kind: EventStepRetry, Text: fmt.Sprintf("%s failed (attempt %d/%d): %v; retrying in %s", operation, attempt, budget, err, delay), RetryAttempt: attempt + 1})
 		if !c.sleep(ctx, delay) {
+			if ctx.Err() != nil {
+				return attempt, spent, ctx.Err()
+			}
 			return attempt, spent, err
 		}
+		waited += delay
 	}
 	return attempts, spent, err
 }

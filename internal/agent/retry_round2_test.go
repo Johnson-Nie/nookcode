@@ -2,12 +2,14 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -188,5 +190,109 @@ func TestMaxLLMAttemptsConfigCapsLLMRetries(t *testing.T) {
 	attempts, _, err := c.streamStep(context.Background(), "LLM call", 0, []llm.Message{{Role: "user", Content: "hi"}}, nil, nil, nil, nil, nil)
 	if err == nil || attempts != 1 || calls.Load() != 1 {
 		t.Fatalf("MaxLLMAttempts=1 still retried: attempts=%d calls=%d err=%v", attempts, calls.Load(), err)
+	}
+}
+
+func TestStreamStepMixedErrorClassesDoNotResurrectBudget(t *testing.T) {
+	refusedErr := &net.OpError{Op: "dial", Net: "tcp", Err: &os.SyscallError{Syscall: "connect", Err: syscall.ECONNREFUSED}}
+	dnsErr := &net.DNSError{Err: "no such host", Name: "api.example.invalid", IsNotFound: true}
+	seq := []error{refusedErr, dnsErr}
+	var calls atomic.Int32
+	c := &Config{
+		Client: fakeBudgetClient(testRoundTripper(func(*http.Request) (*http.Response, error) {
+			n := int(calls.Add(1))
+			if n <= len(seq) {
+				return nil, seq[n-1]
+			}
+			// A later ordinary 503 must not resurrect the full budget.
+			resp := budgetResponse("service unavailable")
+			resp.StatusCode = http.StatusServiceUnavailable
+			resp.Status = "503 Service Unavailable"
+			return resp, nil
+		})),
+		MaxLLMAttempts: 20,
+		Sleep:          func(context.Context, time.Duration) bool { return true },
+	}
+	attempts, _, err := c.streamStep(context.Background(), "LLM call", 0, []llm.Message{{Role: "user", Content: "hi"}}, nil, nil, nil, nil, nil)
+	if err == nil || attempts != connectionRefusedMaxAttempts || calls.Load() != int32(connectionRefusedMaxAttempts) {
+		t.Fatalf("refused->DNS->503: attempts=%d calls=%d err=%v, want bounded at %d", attempts, calls.Load(), err, connectionRefusedMaxAttempts)
+	}
+
+	// DNS first caps the step at 4 even when later failures are ordinary 503s.
+	calls.Store(0)
+	c.Client = fakeBudgetClient(testRoundTripper(func(*http.Request) (*http.Response, error) {
+		if calls.Add(1) == 1 {
+			return nil, dnsErr
+		}
+		resp := budgetResponse("service unavailable")
+		resp.StatusCode = http.StatusServiceUnavailable
+		resp.Status = "503 Service Unavailable"
+		return resp, nil
+	}))
+	attempts, _, err = c.streamStep(context.Background(), "LLM call", 0, []llm.Message{{Role: "user", Content: "hi"}}, nil, nil, nil, nil, nil)
+	if err == nil || attempts != dnsNotFoundMaxAttempts || calls.Load() != int32(dnsNotFoundMaxAttempts) {
+		t.Fatalf("DNS->503: attempts=%d calls=%d err=%v, want bounded at %d", attempts, calls.Load(), err, dnsNotFoundMaxAttempts)
+	}
+}
+
+func TestStreamStepRetryWaitBudget(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Retry-After", "3600")
+		w.WriteHeader(http.StatusTooManyRequests)
+		fmt.Fprint(w, `{"error":{"message":"slow down"}}`)
+	}))
+	defer srv.Close()
+	var delays []time.Duration
+	c := &Config{
+		Client:         &llm.Client{API: "chat", BaseURL: srv.URL, APIKey: "k", Model: "m", MaxTokens: 64},
+		MaxLLMAttempts: 20,
+		Sleep: func(_ context.Context, d time.Duration) bool {
+			delays = append(delays, d)
+			return true
+		},
+	}
+	attempts, _, err := c.streamStep(context.Background(), "LLM call", 0, []llm.Message{{Role: "user", Content: "hi"}}, nil, nil, nil, nil, nil)
+	// 60s-capped delays: three sleeps fill the 3m budget, the fourth
+	// attempt's retry would exceed it and fails instead of sleeping on.
+	if err == nil || !strings.Contains(err.Error(), "retry wait budget exceeded") {
+		t.Fatalf("err = %v, want retry wait budget exceeded", err)
+	}
+	if attempts != 4 || calls.Load() != 4 {
+		t.Fatalf("attempts=%d calls=%d, want 4", attempts, calls.Load())
+	}
+	if want := []time.Duration{time.Minute, time.Minute, time.Minute}; !slices.Equal(delays, want) {
+		t.Fatalf("delays = %v, want %v", delays, want)
+	}
+}
+
+func TestStreamStepCancelDuringSleepReturnsContextError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		fmt.Fprint(w, "service unavailable")
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	c := &Config{
+		Client:         &llm.Client{API: "chat", BaseURL: srv.URL, APIKey: "k", Model: "m", MaxTokens: 64},
+		MaxLLMAttempts: 4,
+		Sleep: func(context.Context, time.Duration) bool {
+			cancel()
+			return false
+		},
+	}
+	_, _, err := c.streamStep(ctx, "LLM call", 0, []llm.Message{{Role: "user", Content: "hi"}}, nil, nil, nil, nil, nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+}
+
+func TestMaxLLMAttemptsClampsProgrammaticValue(t *testing.T) {
+	if got := (&Config{MaxLLMAttempts: 100000}).maxLLMAttempts(); got != 20 {
+		t.Fatalf("maxLLMAttempts(100000) = %d, want clamp 20", got)
+	}
+	if got := (&Config{}).maxLLMAttempts(); got != 4 {
+		t.Fatalf("maxLLMAttempts(0) = %d, want default 4", got)
 	}
 }

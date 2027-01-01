@@ -171,9 +171,10 @@ func isQuotaExhausted(err error) bool {
 	default:
 		return false
 	}
-	text = strings.ToLower(text)
+	text = normalizeQuotaText(text)
 	for _, needle := range []string{
-		"insufficient_quota", "insufficient quota", "credit balance",
+		"insufficient_quota", "insufficient-quota", "insufficient quota",
+		"billing_hard_limit_reached", "credit balance",
 		"insufficient balance",
 		"额度已用完", "额度不足", "余额不足",
 	} {
@@ -182,6 +183,41 @@ func isQuotaExhausted(err error) bool {
 		}
 	}
 	return false
+}
+
+// normalizeQuotaText lower-cases provider error text and decodes JSON
+// \uXXXX escapes before needle matching. Some providers' JSON encoders
+// escape underscores or all non-ASCII text (e.g. "insufficient\u005fquota"
+// or "\u4f59\u989d\u4e0d\u8db3"); matching the raw body would miss those
+// hard-quota errors and burn the whole retry budget. Invalid escapes are
+// left as-is.
+func normalizeQuotaText(text string) string {
+	text = strings.ToLower(text)
+	if !strings.Contains(text, `\u`) {
+		return text
+	}
+	var b strings.Builder
+	b.Grow(len(text))
+	for i := 0; i < len(text); {
+		if text[i] == '\\' && i+6 <= len(text) && text[i+1] == 'u' {
+			if n, err := strconv.ParseUint(text[i+2:i+6], 16, 32); err == nil {
+				r := rune(n)
+				i += 6
+				// Combine a UTF-16 surrogate pair when present.
+				if n >= 0xd800 && n <= 0xdbff && i+6 <= len(text) && text[i] == '\\' && text[i+1] == 'u' {
+					if lo, err := strconv.ParseUint(text[i+2:i+6], 16, 32); err == nil && lo >= 0xdc00 && lo <= 0xdfff {
+						r = 0x10000 + (rune(n)-0xd800)<<10 + (rune(lo) - 0xdc00)
+						i += 6
+					}
+				}
+				b.WriteRune(r)
+				continue
+			}
+		}
+		b.WriteByte(text[i])
+		i++
+	}
+	return b.String()
 }
 
 // IsRetryable reports whether a failed LLM call is worth retrying:

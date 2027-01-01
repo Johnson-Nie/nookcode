@@ -22,6 +22,14 @@ func TestRetryableSkipsQuotaButRetriesRefusedOnce(t *testing.T) {
 		// must still catch the code.
 		&StreamError{API: "chat", Type: "rate_limit_error", Code: "insufficient_quota", Message: "exceeded"},
 		&StreamError{API: "chat", Type: "rate_limit_error", Message: "Credit balance is too low"},
+		// JSON unicode escapes must not bypass the quota gate: some
+		// providers escape underscores or all non-ASCII text.
+		&APIError{StatusCode: 429, Status: "429", Body: `{"error":{"code":"insufficient\u005fquota","message":"exceeded"}}`},
+		&APIError{StatusCode: 429, Status: "429", Body: `{"error":{"message":"\u4f59\u989d\u4e0d\u8db3"}}`},
+		&StreamError{API: "chat", Type: "rate_limit_error", Code: `insufficient\u005fquota`, Message: "exceeded"},
+		// Variant hard-quota codes.
+		&APIError{StatusCode: 429, Status: "429", Body: `{"error":{"code":"insufficient-quota"}}`},
+		&APIError{StatusCode: 403, Status: "403", Body: `{"error":{"code":"billing_hard_limit_reached"}}`},
 	}
 	for i, err := range notRetryable {
 		if IsRetryable(err) {
