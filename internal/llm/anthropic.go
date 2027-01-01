@@ -211,6 +211,7 @@ type anthropicEvent struct {
 	} `json:"message"`
 	Usage *anthropicUsage `json:"usage"`
 }
+
 type anthropicUsage struct {
 	invalid                          bool
 	hasInput, hasOutput, hasCreation bool
@@ -249,18 +250,16 @@ func toAnthropicMessages(messages []Message) ([]anthropicSystemBlock, []anthropi
 			// Images first, then the text: the same order as the
 			// direct probe that verified Agents-A1 image input.
 			for _, img := range imageParts(m) {
-				appendBlock("user", AnthropicContentBlock{
-					Type: "image",
-					Source: &anthropicImageSource{
-						Type: "base64", MediaType: img.MediaType, Data: img.Data,
-					},
-				})
+				appendBlock("user", AnthropicContentBlock{Type: "image", Source: &anthropicImageSource{Type: "base64", MediaType: img.MediaType, Data: img.Data}})
 			}
 			if m.Content != "" {
 				appendBlock("user", AnthropicContentBlock{Type: "text", Text: m.Content})
 			}
 			for _, f := range m.Files {
 				appendBlock("user", AnthropicContentBlock{Type: "text", Text: f.PromptText()})
+			}
+			for _, doc := range m.Documents {
+				appendBlock("user", AnthropicContentBlock{Type: "text", Text: doc.PromptText()})
 			}
 			if text := unavailableImageText(m); text != "" {
 				appendBlock("user", AnthropicContentBlock{Type: "text", Text: text})
@@ -389,6 +388,7 @@ func (c *Client) anthropicCacheControl() *anthropicCacheControl {
 	}
 	return cc
 }
+
 func copyAnthropicCacheControl(cc *anthropicCacheControl) *anthropicCacheControl {
 	if cc == nil {
 		return nil
