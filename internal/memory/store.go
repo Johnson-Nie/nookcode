@@ -312,9 +312,17 @@ func (s *Store) Save(scope, key, content string, tags []string) (Entry, error) {
 
 // Get retrieves a memory entry by key. When scope is empty or "all", checks project first then global.
 func (s *Store) Get(scope, key string) (Entry, bool, error) {
+	e, ok, _, err := s.getWithWarnings(scope, key)
+	return e, ok, err
+}
+
+// getWithWarnings also reports scopes that failed to load during an
+// all-scope lookup, so Execute can warn instead of silently presenting
+// a partial result as complete.
+func (s *Store) getWithWarnings(scope, key string) (Entry, bool, []string, error) {
 	k, err := normalizeKey(key)
 	if err != nil {
-		return Entry{}, false, err
+		return Entry{}, false, nil, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -326,6 +334,7 @@ func (s *Store) Get(scope, key string) (Entry, bool, error) {
 		// is the lookup an error. An explicit single-scope Get below
 		// still reports its own scope's error.
 		var errs []error
+		var warnings []string
 		loaded := false
 		for _, pair := range []struct {
 			path, name string
@@ -333,32 +342,33 @@ func (s *Store) Get(scope, key string) (Entry, bool, error) {
 			df, err := readDiskLocked(pair.path)
 			if err != nil {
 				errs = append(errs, err)
+				warnings = append(warnings, pair.name)
 				continue
 			}
 			loaded = true
 			if e, ok := df.Entries[k]; ok {
 				e.Scope = pair.name
-				return e, true, nil
+				return e, true, warnings, nil
 			}
 		}
 		if !loaded {
-			return Entry{}, false, errors.Join(errs...)
+			return Entry{}, false, nil, errors.Join(errs...)
 		}
-		return Entry{}, false, nil
+		return Entry{}, false, warnings, nil
 	}
 	path, normScope, err := s.pathFor(sc)
 	if err != nil {
-		return Entry{}, false, err
+		return Entry{}, false, nil, err
 	}
 	df, err := readDiskLocked(path)
 	if err != nil {
-		return Entry{}, false, err
+		return Entry{}, false, nil, err
 	}
 	e, ok := df.Entries[k]
 	if ok {
 		e.Scope = normScope
 	}
-	return e, ok, nil
+	return e, ok, nil, nil
 }
 
 // Delete removes a memory entry by key from scope (default "project").
@@ -404,12 +414,17 @@ func (s *Store) Delete(scope, key string) (bool, error) {
 
 // List returns memories for scope ("project", "global", or ""/"all" for both), newest first.
 func (s *Store) List(scope string) ([]Entry, error) {
+	entries, _, err := s.listWithWarnings(scope)
+	return entries, err
+}
+
+func (s *Store) listWithWarnings(scope string) ([]Entry, []string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.listLocked(scope)
 }
 
-func (s *Store) listLocked(scope string) ([]Entry, error) {
+func (s *Store) listLocked(scope string) ([]Entry, []string, error) {
 	sc := strings.ToLower(strings.TrimSpace(scope))
 	var targets []struct{ path, name string }
 	switch sc {
@@ -423,14 +438,16 @@ func (s *Store) listLocked(scope string) ([]Entry, error) {
 	case ScopeGlobal:
 		targets = []struct{ path, name string }{{s.globalPath, ScopeGlobal}}
 	default:
-		return nil, fmt.Errorf("invalid memory scope %q (use %q, %q, or %q)", scope, ScopeProject, ScopeGlobal, ScopeAll)
+		return nil, nil, fmt.Errorf("invalid memory scope %q (use %q, %q, or %q)", scope, ScopeProject, ScopeGlobal, ScopeAll)
 	}
 	var out []Entry
 	var errs []error
+	var warnings []string
 	loaded := false
 	for _, t := range targets {
 		df, err := readDiskLocked(t.path)
 		if err != nil {
+			warnings = append(warnings, t.name)
 			// Scope "all" isolates failures per scope, matching
 			// PromptIndex; an explicit single scope errors below
 			// because nothing loaded.
@@ -444,7 +461,7 @@ func (s *Store) listLocked(scope string) ([]Entry, error) {
 		}
 	}
 	if !loaded {
-		return nil, errors.Join(errs...)
+		return nil, nil, errors.Join(errs...)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if !out[i].UpdatedAt.Equal(out[j].UpdatedAt) {
@@ -455,18 +472,26 @@ func (s *Store) listLocked(scope string) ([]Entry, error) {
 		}
 		return out[i].Key < out[j].Key
 	})
-	return out, nil
+	if len(targets) == 1 {
+		warnings = nil
+	}
+	return out, warnings, nil
 }
 
 // Search performs case-insensitive token search across keys, tags, and content.
 func (s *Store) Search(scope, query string) ([]Entry, error) {
+	entries, _, err := s.searchWithWarnings(scope, query)
+	return entries, err
+}
+
+func (s *Store) searchWithWarnings(scope, query string) ([]Entry, []string, error) {
 	tokens := strings.Fields(strings.ToLower(strings.TrimSpace(query)))
 	if len(tokens) == 0 {
-		return s.List(scope)
+		return s.listWithWarnings(scope)
 	}
-	all, err := s.List(scope)
+	all, warnings, err := s.listWithWarnings(scope)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var matches []Entry
 	for _, e := range all {
@@ -482,14 +507,16 @@ func (s *Store) Search(scope, query string) ([]Entry, error) {
 			matches = append(matches, e)
 		}
 	}
-	return matches, nil
+	return matches, warnings, nil
 }
 
 func oneLineSnippet(s string, maxChars int) string {
 	// Bound the scan for crafted on-disk content. Legitimate content is
 	// capped at maxContentBytes on Save, so in-cap snippets are unchanged.
 	s = textutil.Prefix(s, maxContentBytes)
-	s = strings.Join(strings.Fields(s), " ")
+	// Collapse invisible/format characters before truncating, or a
+	// crafted entry opening with >maxChars of them previews as blank.
+	s = collapseField(s)
 	if len(s) <= maxChars {
 		return s
 	}
@@ -507,14 +534,14 @@ func (s *Store) Execute(action, scope, key, content, query string, tags []string
 		return fmt.Sprintf("Saved memory %q (%s scope).", entry.Key, entry.Scope), nil
 
 	case "get":
-		entry, ok, err := s.Get(scope, key)
+		entry, ok, warnings, err := s.getWithWarnings(scope, key)
 		if err != nil {
 			return "", err
 		}
 		if !ok {
-			return fmt.Sprintf("Memory %q not found.", key), nil
+			return withScopeWarnings(fmt.Sprintf("Memory %q not found.", key), warnings), nil
 		}
-		return formatEntryFull(entry), nil
+		return withScopeWarnings(formatEntryFull(entry), warnings), nil
 
 	case "delete":
 		deleted, err := s.Delete(scope, key)
@@ -527,28 +554,38 @@ func (s *Store) Execute(action, scope, key, content, query string, tags []string
 		return fmt.Sprintf("Deleted memory %q.", key), nil
 
 	case "list":
-		entries, err := s.List(scope)
+		entries, warnings, err := s.listWithWarnings(scope)
 		if err != nil {
 			return "", err
 		}
 		if len(entries) == 0 {
-			return "No memories saved.", nil
+			return withScopeWarnings("No memories saved.", warnings), nil
 		}
-		return formatEntryList(entries), nil
+		return withScopeWarnings(formatEntryList(entries), warnings), nil
 
 	case "search":
-		entries, err := s.Search(scope, query)
+		entries, warnings, err := s.searchWithWarnings(scope, query)
 		if err != nil {
 			return "", err
 		}
 		if len(entries) == 0 {
-			return fmt.Sprintf("No memories matching %q.", query), nil
+			return withScopeWarnings(fmt.Sprintf("No memories matching %q.", query), warnings), nil
 		}
-		return formatEntryList(entries), nil
+		return withScopeWarnings(formatEntryList(entries), warnings), nil
 
 	default:
 		return "", fmt.Errorf("unsupported memory action %q", action)
 	}
+}
+
+// withScopeWarnings appends a visible note when an all-scope read
+// skipped a corrupt or oversized scope, so a partial result is never
+// indistinguishable from a complete one.
+func withScopeWarnings(out string, warnings []string) string {
+	if len(warnings) == 0 {
+		return out
+	}
+	return out + fmt.Sprintf("\n[warning: %s memory scope could not be read (corrupt or oversized); results may be incomplete]", strings.Join(warnings, ", "))
 }
 
 // displayKey/displayTags collapse stored fields for tool-result
@@ -589,7 +626,7 @@ func formatEntryList(entries []Entry) string {
 		if tags := displayTags(e.Tags); len(tags) > 0 {
 			tagStr = " [" + strings.Join(tags, ", ") + "]"
 		}
-		fmt.Fprintf(&b, "- (%s) %s%s: %s\n", e.Scope, displayKey(e.Key), tagStr, collapseField(oneLineSnippet(e.Content, 160)))
+		fmt.Fprintf(&b, "- (%s) %s%s: %s\n", e.Scope, displayKey(e.Key), tagStr, oneLineSnippet(e.Content, 160))
 	}
 	return strings.TrimSpace(b.String())
 }

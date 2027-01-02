@@ -674,3 +674,32 @@ func TestMemoryAllScopeReadsSurviveCorruptProject(t *testing.T) {
 		t.Fatal("Search(all) with both scopes corrupt: want error")
 	}
 }
+
+func TestMemoryExecuteWarnsOnSkippedScopeAndSnippetNotBlank(t *testing.T) {
+	base := t.TempDir()
+	store := memory.OpenAt(base, t.TempDir())
+	if _, err := store.Save(memory.ScopeGlobal, "g-key", strings.Repeat("\u200b", 300)+"visible tail", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Save(memory.ScopeProject, "p-key", "project detail", nil); err != nil {
+		t.Fatal(err)
+	}
+	projPath := memoryFilePath(t, base, memory.ScopeProject)
+	if err := os.WriteFile(projPath, []byte("{corrupt"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := store.Execute("list", memory.ScopeAll, "", "", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "[warning: project memory scope could not be read") {
+		t.Errorf("Execute list missing scope warning:\n%s", out)
+	}
+	if !strings.Contains(out, "visible tail") {
+		t.Errorf("snippet blanked by leading invisible runes:\n%s", out)
+	}
+	out, err = store.Execute("get", memory.ScopeAll, "missing", "", "", nil)
+	if err != nil || !strings.Contains(out, "not found") || !strings.Contains(out, "[warning:") {
+		t.Errorf("Execute get missing = %q err=%v, want not-found plus warning", out, err)
+	}
+}
