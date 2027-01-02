@@ -499,15 +499,16 @@ func TestDelegateWithoutApprovalPromptReturnsToParent(t *testing.T) {
 // the child's first call, which the child reads live via ApprovalMode.
 func TestDelegatePolicyDeniedMemoryContinuesWriteCancels(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
-		childCall string
-		childDone bool
-		status    string
-		reason    string
+		name           string
+		toolName       string
+		childCall      string
+		childContinues bool
+		status         string
+		reason         string
 	}{
-		{"memory save denied, subtask continues",
+		{"memory save denied, subtask continues", tools.MemoryTool,
 			`{"action":"save","scope":"global","key":"note","content":"remember this"}`, true, "completed", ""},
-		{"write denied, subtask cancelled",
+		{"write denied, subtask cancelled", "write",
 			`{"path":"changed.txt","content":"unexpected","overwrite":true}`, false, "cancelled", "approval_unavailable"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -518,19 +519,15 @@ func TestDelegatePolicyDeniedMemoryContinuesWriteCancels(t *testing.T) {
 				t.Fatal("policy-disabled approval prompted the user")
 				return false, nil
 			}
-			toolName := "write"
-			if tc.childDone {
-				toolName = tools.MemoryTool
-			}
 			srv, requests := scriptedServer(t, func(i int, req scriptedRequest) (int, string) {
 				switch i {
 				case 0:
 					return 200, toolCallSSE("del-1", tools.DelegateTool, `{"task":"do the work","context":"","writable":true}`)
 				case 1:
 					c.SetApprovalMode("ask-for-approval")
-					return 200, toolCallSSE("child-1", toolName, tc.childCall)
+					return 200, toolCallSSE("child-1", tc.toolName, tc.childCall)
 				case 2:
-					if tc.childDone {
+					if tc.childContinues {
 						return 200, textSSE("[done] continued without memory")
 					}
 					return 200, textSSE("parent done")
@@ -551,14 +548,14 @@ func TestDelegatePolicyDeniedMemoryContinuesWriteCancels(t *testing.T) {
 				bodies[i] = r.body
 			}
 			wantBodies := 3
-			if tc.childDone {
+			if tc.childContinues {
 				wantBodies = 4
 			}
 			if c.LastTerminalReason != TerminalEndTurn || len(bodies) != wantBodies {
 				t.Fatalf("requests=%d reason=%s", len(bodies), c.LastTerminalReason)
 			}
 			last := bodies[len(bodies)-1]
-			if tc.childDone {
+			if tc.childContinues {
 				if !strings.Contains(bodies[2], "Do not retry") || !strings.Contains(last, "continued without memory") || strings.Contains(last, "approval_unavailable") {
 					t.Fatalf("memory denial should deny only the call; child=%s parent=%s", bodies[2], last)
 				}
