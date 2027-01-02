@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"unicode"
 
 	"nook/internal/approvalmode"
 	"nook/internal/input"
+	"nook/internal/textutil"
 	"nook/internal/tools"
 )
 
@@ -29,15 +31,102 @@ type ApprovalRequest struct {
 	Protected    bool
 }
 
+// Prompt renders the invocation for display only; Arguments themselves are
+// unchanged. Model-supplied text is sanitized so bidi/control characters
+// cannot visually spoof what is being approved (e.g. a global memory save
+// rendered as project scope). Generic arguments are shown in full: the
+// plain CLI renderer prints only Prompt(), so truncating here would hide
+// the tail of a long bash/write call from the approver.
 func (r ApprovalRequest) Prompt() string {
-	prompt := fmt.Sprintf("Run %s %s?", r.ToolName, r.Arguments)
+	var prompt string
+	if summary, ok := r.memoryPromptSummary(); ok {
+		prompt = summary
+	} else {
+		prompt = fmt.Sprintf("Run %s %s?", sanitizeApprovalDisplay(r.ToolName), sanitizeApprovalDisplay(r.Arguments))
+	}
 	if r.ToolName == tools.GitStatusTool {
 		prompt += "\nRead Git status on the host, including linked worktree metadata if needed."
 	}
 	if r.TargetPath != "" {
-		prompt += "\nResolved file target: " + r.TargetPath
+		prompt += "\nResolved file target: " + sanitizeApprovalDisplay(r.TargetPath)
 	}
 	return prompt
+}
+
+// memoryPromptSummary renders memory save/delete as a structured summary
+// instead of raw JSON: a 16KiB content payload as one line invites
+// approval fatigue, and the scope/key are the security-relevant fields.
+func (r ApprovalRequest) memoryPromptSummary() (string, bool) {
+	if r.ToolName != tools.MemoryTool {
+		return "", false
+	}
+	var args struct {
+		Action  string   `json:"action"`
+		Scope   string   `json:"scope"`
+		Key     string   `json:"key"`
+		Content string   `json:"content"`
+		Tags    []string `json:"tags"`
+	}
+	if json.Unmarshal([]byte(r.Arguments), &args) != nil {
+		return "", false
+	}
+	if args.Action != "save" && args.Action != "delete" {
+		return "", false
+	}
+	scope := strings.TrimSpace(args.Scope)
+	if scope == "" {
+		scope = "project"
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Run memory %s? scope=%q key=%q", args.Action,
+		truncateApprovalDisplay(sanitizeApprovalDisplay(scope), 32),
+		truncateApprovalDisplay(sanitizeApprovalDisplay(args.Key), 128))
+	if len(args.Tags) > 0 {
+		shown := args.Tags
+		if len(shown) > 8 {
+			shown = shown[:8]
+		}
+		tags := make([]string, 0, len(shown))
+		for _, tag := range shown {
+			tags = append(tags, fmt.Sprintf("%q", truncateApprovalDisplay(sanitizeApprovalDisplay(tag), 64)))
+		}
+		fmt.Fprintf(&b, " tags=[%s]", strings.Join(tags, ", "))
+		if extra := len(args.Tags) - len(shown); extra > 0 {
+			fmt.Fprintf(&b, " +%d more", extra)
+		}
+	}
+	if args.Action == "save" {
+		preview := strings.Join(strings.Fields(sanitizeApprovalDisplay(args.Content)), " ")
+		fmt.Fprintf(&b, " content (%d bytes): %q", len(args.Content), truncateApprovalDisplay(preview, 240))
+	}
+	return b.String(), true
+}
+
+// sanitizeApprovalDisplay collapses control, format (bidi/zero-width) and
+// variation-selector characters to spaces so rendered prompts cannot be
+// visually spoofed or forge extra prompt lines.
+func sanitizeApprovalDisplay(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r) || (unicode.Is(unicode.Zs, r) && r != ' '):
+			return ' '
+		case r >= '\uFE00' && r <= '\uFE0F', r >= '\U000E0100' && r <= '\U000E01EF':
+			return ' '
+		case r == '\u034F', r == '\u2065', r == '\u2800', r == '\u3164', r == '\uFFA0': // invisible fillers
+			return ' '
+		}
+		return r
+	}, strings.ToValidUTF8(s, "\uFFFD"))
+}
+
+// truncateApprovalDisplay caps display length, always marking truncation
+// with shown/total byte counts so the unseen tail is never silent.
+func truncateApprovalDisplay(s string, limit int) string {
+	if len(s) <= limit {
+		return s
+	}
+	shown := textutil.Prefix(s, limit)
+	return fmt.Sprintf("%s … [truncated: showing first %d of %d bytes]", shown, len(shown), len(s))
 }
 
 func (c *Config) ask(ctx context.Context, req ApprovalRequest) (bool, error) {
