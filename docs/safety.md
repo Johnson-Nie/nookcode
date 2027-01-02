@@ -109,6 +109,9 @@ What is enforced:
   memories in separate sections, and declares them historical data, not
   instructions. In an untrusted workspace only global memories are injected;
   that workspace's project memories are withheld until it is trusted.
+  Memory saves cap tags (32 per entry, 64 bytes each) and each scope file
+  is read under a 16 MiB cap; rendering bounds crafted oversized fields,
+  and one corrupt or oversized scope file does not suppress the other.
 
 What is NOT promised (residual risk — run on disposable copies or in
 a container):
