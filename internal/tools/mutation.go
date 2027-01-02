@@ -31,6 +31,9 @@ func (e *Executor) PrepareMutation(path string) (*Mutation, error) {
 }
 
 func protectedTarget(root string, target *fileguard.Target) bool {
+	if rootInNookState(root) {
+		return true
+	}
 	for _, alias := range target.Aliases {
 		if protectedSpelling(root, alias) {
 			return true
@@ -59,7 +62,7 @@ func (e *Executor) mutationTarget(ctx context.Context, path string) (*fileguard.
 // IsProtectedWorkspacePath reports whether path points to harness config/state (.nook/),
 // plugins, or git internals that should always require explicit approval.
 func IsProtectedWorkspacePath(root, path string) bool {
-	if protectedSpelling(root, path) {
+	if rootInNookState(root) || protectedSpelling(root, path) {
 		return true
 	}
 	target, err := fileguard.Prepare(root, path)
@@ -133,4 +136,29 @@ func evalExistingPrefix(p string) string {
 			return filepath.Join(parts...)
 		}
 	}
+}
+
+// rootInNookState reports whether the workspace root itself is, or is under,
+// a .nook state directory (e.g. nookcode opened inside ~/.nook). Relative
+// protected-path checks cannot see that case — memory/global/memories.json
+// looks like an ordinary file — so every path under such a root is protected.
+func rootInNookState(root string) bool {
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return false
+	}
+	for _, candidate := range []string{abs, evalExistingPrefix(abs)} {
+		for _, part := range strings.FieldsFunc(candidate, func(r rune) bool {
+			return r == '/' || r == filepath.Separator
+		}) {
+			if runtime.GOOS == "windows" {
+				part, _, _ = strings.Cut(part, ":")
+				part = strings.TrimRight(part, ". ")
+			}
+			if strings.EqualFold(part, ".nook") {
+				return true
+			}
+		}
+	}
+	return false
 }

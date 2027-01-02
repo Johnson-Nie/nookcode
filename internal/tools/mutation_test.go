@@ -254,3 +254,43 @@ func TestProtectedNookStateDirectory(t *testing.T) {
 		t.Fatal("mutation into .nook/ classified as unprotected")
 	}
 }
+
+func TestProtectedWhenRootInsideNookState(t *testing.T) {
+	base := t.TempDir()
+	for _, root := range []string{
+		filepath.Join(base, ".nook"),
+		filepath.Join(base, ".nook", "memory", "global"),
+		filepath.Join(base, ".NOOK", "memory"),
+	} {
+		if !IsProtectedWorkspacePath(root, "memory/global/memories.json") {
+			t.Errorf("root %q: IsProtectedWorkspacePath = false, want true", root)
+		}
+		if !IsProtectedWorkspacePath(root, "anything.txt") {
+			t.Errorf("root %q: ordinary path unprotected, want protected", root)
+		}
+	}
+	// Lookalike components and normal roots stay unaffected.
+	for _, root := range []string{
+		base,
+		filepath.Join(base, ".nook-something"),
+		filepath.Join(base, "my.nook"),
+	} {
+		if IsProtectedWorkspacePath(root, "src/main.go") {
+			t.Errorf("root %q: IsProtectedWorkspacePath = true, want false", root)
+		}
+	}
+	// Mutation preparation agrees, so auto mode cannot write through it.
+	root := filepath.Join(base, ".nook")
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	e := &Executor{Root: root}
+	m, err := e.PrepareMutation("memory/global/memories.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	if !m.Protected {
+		t.Fatal("mutation under .nook root classified as unprotected")
+	}
+}
