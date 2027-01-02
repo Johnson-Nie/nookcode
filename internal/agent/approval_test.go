@@ -632,7 +632,7 @@ func TestApprovalPromptSanitizesBidiAndSummarizesMemory(t *testing.T) {
 			t.Fatalf("Prompt() contains raw bidi control %U: %q", r, prompt)
 		}
 	}
-	for _, want := range []string{"Run memory save?", "scope=global", `key="style project"`, "content (", "concise"} {
+	for _, want := range []string{"Run memory save?", `scope="global"`, `key="style project"`, "content (", "concise"} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("Prompt() = %q, want substring %q", prompt, want)
 		}
@@ -643,7 +643,7 @@ func TestApprovalPromptSanitizesBidiAndSummarizesMemory(t *testing.T) {
 	}
 
 	del := ApprovalRequest{ToolName: "memory", Arguments: `{"action":"delete","key":"old"}`}.Prompt()
-	if !strings.Contains(del, "Run memory delete? scope=project") || !strings.Contains(del, `key="old"`) {
+	if !strings.Contains(del, `Run memory delete? scope="project"`) || !strings.Contains(del, `key="old"`) {
 		t.Errorf("delete Prompt() = %q", del)
 	}
 }
@@ -662,14 +662,22 @@ func TestApprovalPromptTruncatesLongMemoryContentWithMarker(t *testing.T) {
 	}
 }
 
-func TestApprovalPromptNormalWriteUnchangedAndGenericTruncationMarked(t *testing.T) {
+func TestApprovalPromptNormalWriteUnchangedAndGenericArgsShownInFull(t *testing.T) {
 	args := `{"path":"src/main.go","content":"package main"}`
 	if got, want := (ApprovalRequest{ToolName: "write", Arguments: args}).Prompt(), "Run write "+args+"?"; got != want {
 		t.Errorf("Prompt() = %q, want %q", got, want)
 	}
-	long := ApprovalRequest{ToolName: "bash", Arguments: `{"command":"` + strings.Repeat("a", 5000) + `"}`}.Prompt()
-	if !strings.Contains(long, "[truncated: showing first 2000 of ") {
-		t.Errorf("long Prompt() missing truncation marker: %.80q...", long)
+	// Generic args are never truncated: the plain CLI approver sees only
+	// Prompt(), so the tail of a long call must stay visible.
+	long := ApprovalRequest{ToolName: "bash", Arguments: `{"command":"` + strings.Repeat("a", 5000) + `; rm -rf /tmp/x"}`}.Prompt()
+	if !strings.Contains(long, "rm -rf /tmp/x") || strings.Contains(long, "[truncated") {
+		t.Errorf("long Prompt() hid its tail: %.80q...", long)
+	}
+	for _, r := range []rune{'\u2028', '\u2029'} {
+		p := ApprovalRequest{ToolName: "bash", Arguments: "{\"command\":\"echo" + string(r) + "forged\"}"}.Prompt()
+		if strings.ContainsRune(p, r) {
+			t.Errorf("Prompt() kept raw line separator %U", r)
+		}
 	}
 	if strings.ContainsRune(ApprovalRequest{ToolName: "bash", Arguments: "{\"command\":\"echo \u202ehidden\"}"}.Prompt(), '\u202e') {
 		t.Error("generic Prompt() kept raw bidi control")
@@ -681,5 +689,21 @@ func TestReviewInstructionsCoverMemoryPersistence(t *testing.T) {
 		if !strings.Contains(reviewInstructions, want) {
 			t.Errorf("reviewInstructions missing %q", want)
 		}
+	}
+}
+
+func TestApprovalPromptBoundsMemoryFields(t *testing.T) {
+	tags := make([]string, 40)
+	for i := range tags {
+		tags[i] = strings.Repeat("t", 200)
+	}
+	args, _ := json.Marshal(map[string]any{"action": "save", "scope": strings.Repeat("s", 100),
+		"key": strings.Repeat("k", 500), "content": "x", "tags": tags})
+	prompt := ApprovalRequest{ToolName: "memory", Arguments: string(args)}.Prompt()
+	if len(prompt) > 1500 {
+		t.Fatalf("Prompt() len = %d, want bounded: %q", len(prompt), prompt)
+	}
+	if !strings.Contains(prompt, "+32 more") {
+		t.Errorf("Prompt() missing +N tag marker: %q", prompt)
 	}
 }

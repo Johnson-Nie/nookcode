@@ -41,7 +41,7 @@ func (r ApprovalRequest) Prompt() string {
 	if summary, ok := r.memoryPromptSummary(); ok {
 		prompt = summary
 	} else {
-		prompt = fmt.Sprintf("Run %s %s?", sanitizeApprovalDisplay(r.ToolName), truncateApprovalDisplay(sanitizeApprovalDisplay(r.Arguments), 2000))
+		prompt = fmt.Sprintf("Run %s %s?", sanitizeApprovalDisplay(r.ToolName), sanitizeApprovalDisplay(r.Arguments))
 	}
 	if r.ToolName == tools.GitStatusTool {
 		prompt += "\nRead Git status on the host, including linked worktree metadata if needed."
@@ -77,13 +77,22 @@ func (r ApprovalRequest) memoryPromptSummary() (string, bool) {
 		scope = "project"
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "Run memory %s? scope=%s key=%q", args.Action, sanitizeApprovalDisplay(scope), sanitizeApprovalDisplay(args.Key))
+	fmt.Fprintf(&b, "Run memory %s? scope=%q key=%q", args.Action,
+		truncateApprovalDisplay(sanitizeApprovalDisplay(scope), 32),
+		truncateApprovalDisplay(sanitizeApprovalDisplay(args.Key), 128))
 	if len(args.Tags) > 0 {
-		tags := make([]string, 0, len(args.Tags))
-		for _, tag := range args.Tags {
-			tags = append(tags, sanitizeApprovalDisplay(tag))
+		shown := args.Tags
+		if len(shown) > 8 {
+			shown = shown[:8]
+		}
+		tags := make([]string, 0, len(shown))
+		for _, tag := range shown {
+			tags = append(tags, truncateApprovalDisplay(sanitizeApprovalDisplay(tag), 64))
 		}
 		fmt.Fprintf(&b, " tags=[%s]", strings.Join(tags, ", "))
+		if extra := len(args.Tags) - len(shown); extra > 0 {
+			fmt.Fprintf(&b, " +%d more", extra)
+		}
 	}
 	if args.Action == "save" {
 		preview := strings.Join(strings.Fields(sanitizeApprovalDisplay(args.Content)), " ")
@@ -98,7 +107,7 @@ func (r ApprovalRequest) memoryPromptSummary() (string, bool) {
 func sanitizeApprovalDisplay(s string) string {
 	return strings.Map(func(r rune) rune {
 		switch {
-		case unicode.IsControl(r) || unicode.Is(unicode.Cf, r):
+		case unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r):
 			return ' '
 		case r >= '\uFE00' && r <= '\uFE0F', r >= '\U000E0100' && r <= '\U000E01EF':
 			return ' '
