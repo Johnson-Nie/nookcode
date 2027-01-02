@@ -43,11 +43,7 @@ func TestPropertyMemoryStoreMatchesModel(t *testing.T) {
 			if e.Scope != sc || e.Key != k || e.Content != content {
 				t.Fatalf("step %d Save mismatch: %+v", step, e)
 			}
-			normalized, err := normalizeTags(tags)
-			if err != nil {
-				t.Fatalf("step %d normalizeTags: %v", step, err)
-			}
-			model[sc][k] = modelEntry{content: content, tags: normalized}
+			model[sc][k] = modelEntry{content: content, tags: normalizeTags(tags)}
 		case 2: // Delete
 			deleted, err := store.Delete(sc, k)
 			if err != nil {
