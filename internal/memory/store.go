@@ -513,7 +513,7 @@ func (s *Store) searchWithWarnings(scope, query string) ([]Entry, []string, erro
 func oneLineSnippet(s string, maxChars int) string {
 	// Bound the scan for crafted on-disk content. Legitimate content is
 	// capped at maxContentBytes on Save, so in-cap snippets are unchanged.
-	s = textutil.Prefix(s, maxContentBytes)
+	s = textutil.Prefix(s, 4*maxContentBytes)
 	// Collapse invisible/format characters before truncating, or a
 	// crafted entry opening with >maxChars of them previews as blank.
 	s = collapseField(s)
@@ -593,17 +593,24 @@ func withScopeWarnings(out string, warnings []string) string {
 // (e.g. a fake "[system] ..." line). Content stays verbatim: the
 // caller explicitly asked for it, and it follows the header lines.
 func displayKey(key string) string {
-	if k := collapseField(key); k != "" {
-		return k
+	if k := collapseField(textutil.Prefix(key, 4096)); k != "" {
+		return textutil.Prefix(k, 128)
 	}
 	return "(unnamed)"
 }
 
+// displayTags bounds tool-result rendering for crafted stores: Save
+// caps tags, but a planted store file can carry far more, and an
+// unbounded list/get result would flood model context.
 func displayTags(tags []string) []string {
 	var out []string
 	for _, tag := range tags {
-		if t := collapseField(tag); t != "" {
-			out = append(out, t)
+		if len(out) >= 8 {
+			out = append(out, fmt.Sprintf("+%d more", len(tags)-8))
+			break
+		}
+		if t := collapseField(textutil.Prefix(tag, 4096)); t != "" {
+			out = append(out, textutil.Prefix(t, 64))
 		}
 	}
 	return out
@@ -621,12 +628,19 @@ func formatEntryFull(e Entry) string {
 
 func formatEntryList(entries []Entry) string {
 	var b strings.Builder
-	for _, e := range entries {
+	shown := entries
+	if len(shown) > 200 {
+		shown = shown[:200]
+	}
+	for _, e := range shown {
 		tagStr := ""
 		if tags := displayTags(e.Tags); len(tags) > 0 {
 			tagStr = " [" + strings.Join(tags, ", ") + "]"
 		}
 		fmt.Fprintf(&b, "- (%s) %s%s: %s\n", e.Scope, displayKey(e.Key), tagStr, oneLineSnippet(e.Content, 160))
+	}
+	if extra := len(entries) - len(shown); extra > 0 {
+		fmt.Fprintf(&b, "- ... (%d more memories; narrow with search)\n", extra)
 	}
 	return strings.TrimSpace(b.String())
 }

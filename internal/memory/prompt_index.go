@@ -103,7 +103,14 @@ func (s *Store) promptIndex(maxBytes int, includeProject bool) string {
 	reserve := len(omittedLine(len(entries))) + len(footer)
 	omitted := 0
 	section := ""
-	for _, e := range entries {
+	for i, e := range entries {
+		// Stop once no entry could fit, and bound render attempts so a
+		// crafted store with huge entry counts cannot amplify startup
+		// work; unrendered entries are counted in the omitted line.
+		if i >= 4096 || b.Len()+reserve+24 > maxBytes {
+			omitted += len(entries) - i
+			break
+		}
 		chunk := ""
 		if e.Scope != section {
 			chunk = scopeSectionHeader(e.Scope)
@@ -162,7 +169,7 @@ func promptIndexLine(e Entry) string {
 		}
 		tags := make([]boundedTag, 0, processed)
 		for _, tag := range e.Tags[:processed] {
-			tags = append(tags, boundedTag{textutil.Prefix(tag, maxPromptTagInputBytes), len(tag)})
+			tags = append(tags, boundedTag{collapseField(textutil.Prefix(tag, 4096)), len(tag)})
 		}
 		sort.Slice(tags, func(i, j int) bool {
 			if tags[i].text != tags[j].text {
@@ -211,7 +218,7 @@ func promptIndexLine(e Entry) string {
 			tagStr = " [" + strings.Join(shown, ", ") + "]"
 		}
 	}
-	key := escapePromptField(textutil.Prefix(e.Key, maxPromptKeyInputBytes))
+	key := escapePromptField(textutil.Prefix(collapseField(textutil.Prefix(e.Key, 4096)), maxPromptKeyInputBytes))
 	if key == "" {
 		key = "(unnamed)"
 	} else if len(e.Key) > maxPromptKeyInputBytes {
@@ -246,8 +253,18 @@ func escapePromptField(s string) string {
 // no tag to forge, and keys containing <, > or & stay round-trippable.
 func collapseField(s string) string {
 	return strings.Join(strings.FieldsFunc(s, func(r rune) bool {
-		return unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || isVariationSelector(r)
+		return unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || isVariationSelector(r) || isInvisibleFiller(r)
 	}), " ")
+}
+
+// isInvisibleFiller covers invisible characters outside Cf/VS that
+// could otherwise form a covert channel or visual-spoof residue.
+func isInvisibleFiller(r rune) bool {
+	switch r {
+	case '\u034F', '\u17B4', '\u17B5', '\u2065', '\u2800', '\u3164', '\uFFA0':
+		return true
+	}
+	return false
 }
 
 func isVariationSelector(r rune) bool {

@@ -703,3 +703,29 @@ func TestMemoryExecuteWarnsOnSkippedScopeAndSnippetNotBlank(t *testing.T) {
 		t.Errorf("Execute get missing = %q err=%v, want not-found plus warning", out, err)
 	}
 }
+
+func TestMemoryToolResultRenderingBoundedForCraftedStore(t *testing.T) {
+	base := t.TempDir()
+	store := memory.OpenAt(base, t.TempDir())
+	if _, err := store.Save(memory.ScopeGlobal, "k", "body", nil); err != nil {
+		t.Fatal(err)
+	}
+	path := memoryFilePath(t, base, memory.ScopeGlobal)
+	tags := make([]string, 50)
+	for i := range tags {
+		tags[i] = strings.Repeat("t", 100000)
+	}
+	addCraftedEntries(t, path, map[string]any{
+		"crafted": map[string]any{"key": strings.Repeat("k", 100000), "content": "x", "tags": tags, "scope": memory.ScopeGlobal},
+	})
+	out, err := store.Execute("list", memory.ScopeGlobal, "", "", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out) > 4000 {
+		t.Fatalf("list output len = %d, want bounded:\n%.200s", len(out), out)
+	}
+	if !strings.Contains(out, "+42 more") {
+		t.Errorf("list output missing tag overflow marker:\n%s", out)
+	}
+}
