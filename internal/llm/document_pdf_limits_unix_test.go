@@ -5,6 +5,7 @@ package llm
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -24,11 +25,15 @@ func TestExtractPDFTextAppliesResourceLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{
-		"as=" + strconv.Itoa(pdfExtractAddressSpaceKiB),
+	wants := []string{
 		"cpu=" + strconv.Itoa(pdfExtractCPUSeconds),
 		"args=-f 1 -l " + strconv.Itoa(maxPDFExtractPages) + " - -",
-	} {
+	}
+	// macOS does not support ulimit -v (pdfTextCommand tolerates the failure).
+	if runtime.GOOS != "darwin" {
+		wants = append(wants, "as="+strconv.Itoa(pdfExtractAddressSpaceKiB))
+	}
+	for _, want := range wants {
 		if !strings.Contains(text, want) {
 			t.Errorf("pdftotext limits = %q, want substring %q", text, want)
 		}

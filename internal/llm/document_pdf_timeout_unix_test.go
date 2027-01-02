@@ -15,8 +15,9 @@ import (
 
 func TestLoadDocumentPDFTimeoutDegradesToBinary(t *testing.T) {
 	// Not parallel: overrides package-level pdfExtractTimeout.
+	// Allow enough startup headroom for the sh/ulimit wrapper + fake script under -race.
 	oldTimeout := pdfExtractTimeout
-	pdfExtractTimeout = 200 * time.Millisecond
+	pdfExtractTimeout = 600 * time.Millisecond
 	defer func() { pdfExtractTimeout = oldTimeout }()
 
 	binDir := t.TempDir()
