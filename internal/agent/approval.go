@@ -34,8 +34,9 @@ type ApprovalRequest struct {
 // Prompt renders the invocation for display only; Arguments themselves are
 // unchanged. Model-supplied text is sanitized so bidi/control characters
 // cannot visually spoof what is being approved (e.g. a global memory save
-// rendered as project scope), and long arguments are truncated with an
-// explicit marker rather than silently hiding the tail.
+// rendered as project scope). Generic arguments are shown in full: the
+// plain CLI renderer prints only Prompt(), so truncating here would hide
+// the tail of a long bash/write call from the approver.
 func (r ApprovalRequest) Prompt() string {
 	var prompt string
 	if summary, ok := r.memoryPromptSummary(); ok {
@@ -87,7 +88,7 @@ func (r ApprovalRequest) memoryPromptSummary() (string, bool) {
 		}
 		tags := make([]string, 0, len(shown))
 		for _, tag := range shown {
-			tags = append(tags, truncateApprovalDisplay(sanitizeApprovalDisplay(tag), 64))
+			tags = append(tags, fmt.Sprintf("%q", truncateApprovalDisplay(sanitizeApprovalDisplay(tag), 64)))
 		}
 		fmt.Fprintf(&b, " tags=[%s]", strings.Join(tags, ", "))
 		if extra := len(args.Tags) - len(shown); extra > 0 {
@@ -107,9 +108,11 @@ func (r ApprovalRequest) memoryPromptSummary() (string, bool) {
 func sanitizeApprovalDisplay(s string) string {
 	return strings.Map(func(r rune) rune {
 		switch {
-		case unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r):
+		case unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r) || (unicode.Is(unicode.Zs, r) && r != ' '):
 			return ' '
 		case r >= '\uFE00' && r <= '\uFE0F', r >= '\U000E0100' && r <= '\U000E01EF':
+			return ' '
+		case r == '\u034F', r == '\u2065', r == '\u2800', r == '\u3164', r == '\uFFA0': // invisible fillers
 			return ' '
 		}
 		return r
