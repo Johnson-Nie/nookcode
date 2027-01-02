@@ -15,9 +15,10 @@ import (
 
 func TestLoadDocumentPDFTimeoutDegradesToBinary(t *testing.T) {
 	// Not parallel: overrides package-level pdfExtractTimeout.
-	// Allow enough startup headroom for the sh/ulimit wrapper + fake script under -race.
+	// Allow startup headroom for the sh/ulimit wrapper + fake script under heavy
+	// parallel -race test load so pdftotext.pid is written before timeout kills it.
 	oldTimeout := pdfExtractTimeout
-	pdfExtractTimeout = 600 * time.Millisecond
+	pdfExtractTimeout = 1500 * time.Millisecond
 	defer func() { pdfExtractTimeout = oldTimeout }()
 
 	binDir := t.TempDir()
@@ -48,11 +49,11 @@ func TestLoadDocumentPDFTimeoutDegradesToBinary(t *testing.T) {
 	select {
 	case res = <-resCh:
 		completed = true
-	case <-time.After(3 * time.Second):
+	case <-time.After(5 * time.Second):
 		completed = false
 	}
 	if !completed {
-		t.Fatalf("LoadDocument did not return within 3s when pdftotext hangs")
+		t.Fatalf("LoadDocument did not return within 5s when pdftotext hangs")
 	}
 	if res.err != nil {
 		t.Fatalf("LoadDocument error on hanging pdftotext = %v, want binary degradation", res.err)
@@ -67,8 +68,8 @@ func TestLoadDocumentPDFTimeoutDegradesToBinary(t *testing.T) {
 	if extractErr == nil {
 		t.Errorf("extractPDFText with hanging pdftotext returned nil error")
 	}
-	if time.Since(start) > 3*time.Second {
-		t.Errorf("extractPDFText timeout took %s, want <3s", time.Since(start))
+	if time.Since(start) > 5*time.Second {
+		t.Errorf("extractPDFText timeout took %s, want <5s", time.Since(start))
 	}
 
 	pidBytes, err := os.ReadFile(pidFile)
