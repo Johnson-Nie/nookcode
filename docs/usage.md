@@ -71,8 +71,9 @@
 - Select an approval mode with `-mode` or JSON `mode`. In the CLI and TUI,
   `/permissions` shows the active mode and `/permissions <mode>` changes
   it for the current process between turns.
-  - `ask-for-approval` (default) asks before write, edit, Bash, webfetch
-    and plugin calls. In `-p` print mode, those calls are refused.
+  - `ask-for-approval` (default) asks before write, edit, Bash, webfetch,
+    plugin and memory `save`/`delete` calls. In `-p` print mode, those
+    calls are refused.
   - `approve-for-me` reviews each gated call using the active model in a
     separate request without tools. The request includes the original task,
     the user's answers in the current turn, and the complete effective

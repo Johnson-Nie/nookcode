@@ -97,8 +97,24 @@ func (c *Config) ApprovalRequired(mode string, req ApprovalRequest) bool {
 	}
 	// Network and plugin tools can send data or cause side effects.
 	switch name {
-	case "read", "grep", "glob", "load_skill", "ask_user", tools.GuidanceTool, tools.LSPTool, tools.MemoryTool, tools.ToolSearchTool:
+	case "read", "grep", "glob", "load_skill", "ask_user", tools.GuidanceTool, tools.LSPTool, tools.ToolSearchTool:
 		return false
+	case tools.MemoryTool:
+		// Recall is read-only, but save/delete persist across sessions
+		// (including global scope), so they ask like write/edit. An
+		// unknown or malformed action fails closed.
+		var args struct {
+			Action string `json:"action"`
+		}
+		if json.Unmarshal([]byte(req.Arguments), &args) != nil {
+			return true
+		}
+		switch args.Action {
+		case "get", "list", "search":
+			return false
+		default:
+			return true
+		}
 	case tools.TeamSendTool, tools.TeamMailboxTool, tools.TeamStatusTool:
 		// Local session mailbox and status only; no workspace, network, or plugin effects.
 		return false
