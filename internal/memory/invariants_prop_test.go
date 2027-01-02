@@ -94,7 +94,7 @@ func TestPropertyMemoryStoreMatchesModel(t *testing.T) {
 				if !strings.HasPrefix(idx, "<persistent_memory>\n") || !strings.HasSuffix(idx, "</persistent_memory>") {
 					t.Fatalf("step %d PromptIndex(%d) missing wrapper tags", step, budget)
 				}
-				if len(idx) > budget+64 {
+				if len(idx) > budget {
 					t.Fatalf("step %d PromptIndex(%d) exceeded budget: len=%d", step, budget, len(idx))
 				}
 			}
