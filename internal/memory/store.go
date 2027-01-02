@@ -604,14 +604,16 @@ func displayKey(key string) string {
 // unbounded list/get result would flood model context.
 func displayTags(tags []string) []string {
 	var out []string
-	for _, tag := range tags {
+	for i, tag := range tags {
+		t := collapseField(textutil.Prefix(tag, 4096))
+		if t == "" {
+			continue
+		}
 		if len(out) >= 8 {
-			out = append(out, fmt.Sprintf("+%d more", len(tags)-8))
+			out = append(out, fmt.Sprintf("+%d more", len(tags)-i))
 			break
 		}
-		if t := collapseField(textutil.Prefix(tag, 4096)); t != "" {
-			out = append(out, textutil.Prefix(t, 64))
-		}
+		out = append(out, textutil.Prefix(t, 64))
 	}
 	return out
 }

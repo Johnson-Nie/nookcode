@@ -729,3 +729,22 @@ func TestMemoryToolResultRenderingBoundedForCraftedStore(t *testing.T) {
 		t.Errorf("list output missing tag overflow marker:\n%s", out)
 	}
 }
+
+func TestMemoryDisplayTagsOverflowCountsOnlyShown(t *testing.T) {
+	base := t.TempDir()
+	store := memory.OpenAt(base, t.TempDir())
+	if _, err := store.Save(memory.ScopeGlobal, "k", "body", nil); err != nil {
+		t.Fatal(err)
+	}
+	tags := []string{"", "\u200b", "t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8", "t9"}
+	addCraftedEntries(t, memoryFilePath(t, base, memory.ScopeGlobal), map[string]any{
+		"crafted": map[string]any{"key": "crafted", "content": "x", "tags": tags, "scope": memory.ScopeGlobal},
+	})
+	out, err := store.Execute("list", memory.ScopeGlobal, "", "", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "+1 more") || strings.Contains(out, "+3 more") {
+		t.Errorf("overflow marker miscounted:\n%s", out)
+	}
+}

@@ -169,7 +169,7 @@ func promptIndexLine(e Entry) string {
 		}
 		tags := make([]boundedTag, 0, processed)
 		for _, tag := range e.Tags[:processed] {
-			tags = append(tags, boundedTag{collapseField(textutil.Prefix(tag, 4096)), len(tag)})
+			tags = append(tags, boundedTag{textutil.Prefix(collapseField(textutil.Prefix(tag, 4096)), maxPromptTagInputBytes), len(tag)})
 		}
 		sort.Slice(tags, func(i, j int) bool {
 			if tags[i].text != tags[j].text {
