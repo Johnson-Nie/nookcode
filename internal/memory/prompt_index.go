@@ -236,10 +236,18 @@ var promptFieldEscaper = strings.NewReplacer(
 // otherwise form a covert channel, while ordinary combining marks
 // (accents etc.) are preserved.
 func escapePromptField(s string) string {
-	s = strings.Join(strings.FieldsFunc(s, func(r rune) bool {
+	return promptFieldEscaper.Replace(collapseField(s))
+}
+
+// collapseField folds whitespace, control and format characters (and
+// variation selectors) to single spaces so a stored field cannot forge
+// extra lines. Tool-result rendering uses this alone, without entity
+// escaping: results are not spliced into prompt structure, so there is
+// no tag to forge, and keys containing <, > or & stay round-trippable.
+func collapseField(s string) string {
+	return strings.Join(strings.FieldsFunc(s, func(r rune) bool {
 		return unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || isVariationSelector(r)
 	}), " ")
-	return promptFieldEscaper.Replace(s)
 }
 
 func isVariationSelector(r rune) bool {

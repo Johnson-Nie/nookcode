@@ -321,17 +321,28 @@ func (s *Store) Get(scope, key string) (Entry, bool, error) {
 
 	sc := strings.ToLower(strings.TrimSpace(scope))
 	if sc == "" || sc == ScopeAll {
+		// One corrupt or oversized scope must not hide the healthy
+		// scope (same isolation as PromptIndex); only when both fail
+		// is the lookup an error. An explicit single-scope Get below
+		// still reports its own scope's error.
+		var errs []error
+		loaded := false
 		for _, pair := range []struct {
 			path, name string
 		}{{s.projectPath, ScopeProject}, {s.globalPath, ScopeGlobal}} {
 			df, err := readDiskLocked(pair.path)
 			if err != nil {
-				return Entry{}, false, err
+				errs = append(errs, err)
+				continue
 			}
+			loaded = true
 			if e, ok := df.Entries[k]; ok {
 				e.Scope = pair.name
 				return e, true, nil
 			}
+		}
+		if !loaded {
+			return Entry{}, false, errors.Join(errs...)
 		}
 		return Entry{}, false, nil
 	}
@@ -415,15 +426,25 @@ func (s *Store) listLocked(scope string) ([]Entry, error) {
 		return nil, fmt.Errorf("invalid memory scope %q (use %q, %q, or %q)", scope, ScopeProject, ScopeGlobal, ScopeAll)
 	}
 	var out []Entry
+	var errs []error
+	loaded := false
 	for _, t := range targets {
 		df, err := readDiskLocked(t.path)
 		if err != nil {
-			return nil, err
+			// Scope "all" isolates failures per scope, matching
+			// PromptIndex; an explicit single scope errors below
+			// because nothing loaded.
+			errs = append(errs, err)
+			continue
 		}
+		loaded = true
 		for _, e := range df.Entries {
 			e.Scope = t.name
 			out = append(out, e)
 		}
+	}
+	if !loaded {
+		return nil, errors.Join(errs...)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if !out[i].UpdatedAt.Equal(out[j].UpdatedAt) {
@@ -530,11 +551,32 @@ func (s *Store) Execute(action, scope, key, content, query string, tags []string
 	}
 }
 
+// displayKey/displayTags collapse stored fields for tool-result
+// rendering so a crafted key or tag cannot forge extra result lines
+// (e.g. a fake "[system] ..." line). Content stays verbatim: the
+// caller explicitly asked for it, and it follows the header lines.
+func displayKey(key string) string {
+	if k := collapseField(key); k != "" {
+		return k
+	}
+	return "(unnamed)"
+}
+
+func displayTags(tags []string) []string {
+	var out []string
+	for _, tag := range tags {
+		if t := collapseField(tag); t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
 func formatEntryFull(e Entry) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "[%s] %s", e.Scope, e.Key)
-	if len(e.Tags) > 0 {
-		fmt.Fprintf(&b, " (tags: %s)", strings.Join(e.Tags, ", "))
+	fmt.Fprintf(&b, "[%s] %s", e.Scope, displayKey(e.Key))
+	if tags := displayTags(e.Tags); len(tags) > 0 {
+		fmt.Fprintf(&b, " (tags: %s)", strings.Join(tags, ", "))
 	}
 	fmt.Fprintf(&b, "\nUpdated: %s\n\n%s", e.UpdatedAt.Format(time.RFC3339), e.Content)
 	return b.String()
@@ -544,10 +586,10 @@ func formatEntryList(entries []Entry) string {
 	var b strings.Builder
 	for _, e := range entries {
 		tagStr := ""
-		if len(e.Tags) > 0 {
-			tagStr = " [" + strings.Join(e.Tags, ", ") + "]"
+		if tags := displayTags(e.Tags); len(tags) > 0 {
+			tagStr = " [" + strings.Join(tags, ", ") + "]"
 		}
-		fmt.Fprintf(&b, "- (%s) %s%s: %s\n", e.Scope, e.Key, tagStr, oneLineSnippet(e.Content, 160))
+		fmt.Fprintf(&b, "- (%s) %s%s: %s\n", e.Scope, displayKey(e.Key), tagStr, collapseField(oneLineSnippet(e.Content, 160)))
 	}
 	return strings.TrimSpace(b.String())
 }
